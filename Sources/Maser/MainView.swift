@@ -293,8 +293,8 @@ struct MainView: View {
             }
         #endif
         // A new window shows the last results right away and only refetches if they're more than a minute old.
-        // Changing the searches in config.toml reloads at once.
-        .task(id: ConfigStore.shared.settings.queueSearches) { await queue.refresh(maxAge: 60) }
+        // Changing the searches or hosts in config.toml reloads at once.
+        .task(id: ReviewQueue.Config.current) { await queue.refresh(maxAge: 60) }
     }
 
     /// The open PR's review, or a placeholder.

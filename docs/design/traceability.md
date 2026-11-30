@@ -12,13 +12,13 @@ Every user need must have at least one implemented requirement.
 <!-- trace:begin needs-to-requirements -->
 | Need | Implemented requirements | Proposed |
 | --- | --- | --- |
-| UN-1 | REQ-QUE-001, REQ-QUE-002, REQ-QUE-003, REQ-QUE-004, REQ-QUE-006, REQ-QUE-007, REQ-QUE-008, REQ-QUE-009, REQ-WIN-001, REQ-WIN-005, REQ-WIN-006, REQ-WIN-008 | — |
+| UN-1 | REQ-QUE-001, REQ-QUE-002, REQ-QUE-003, REQ-QUE-004, REQ-QUE-006, REQ-QUE-007, REQ-QUE-008, REQ-QUE-009, REQ-QUE-010, REQ-QUE-011, REQ-WIN-001, REQ-WIN-005, REQ-WIN-006, REQ-WIN-008 | — |
 | UN-2 | REQ-GH-003, REQ-GH-004, REQ-OVR-001, REQ-OVR-003, REQ-OVR-005, REQ-DIF-008 | — |
 | UN-3 | REQ-GH-003, REQ-DIF-001, REQ-DIF-002, REQ-DIF-003, REQ-DIF-004, REQ-DIF-009, REQ-DIF-010, REQ-DIF-011, REQ-DIF-012, REQ-DIF-014, REQ-CMT-007, REQ-AGT-012, REQ-CNV-003, REQ-CNV-004, REQ-CNV-005 | — |
 | UN-4 | REQ-WIN-004, REQ-OVR-004, REQ-DIF-003, REQ-DIF-008, REQ-CMT-001, REQ-CMT-002, REQ-CMT-003, REQ-CMT-005, REQ-CMT-006 | — |
 | UN-5 | REQ-QUE-007, REQ-QUE-009, REQ-WIN-002, REQ-WIN-003, REQ-DIF-006, REQ-CNV-006, REQ-KEY-001, REQ-KEY-002, REQ-KEY-003, REQ-KEY-004, REQ-KEY-005, REQ-PLT-005 | — |
 | UN-6 | REQ-KEY-005, REQ-CFG-001, REQ-CFG-002, REQ-CFG-003, REQ-CFG-004, REQ-CFG-005 | — |
-| UN-7 | REQ-GH-002, REQ-GH-006, REQ-CFG-005, REQ-PLT-001, REQ-PLT-002, REQ-PLT-006, REQ-PLT-007 | — |
+| UN-7 | REQ-GH-002, REQ-GH-006, REQ-QUE-010, REQ-QUE-011, REQ-CFG-005, REQ-PLT-001, REQ-PLT-002, REQ-PLT-006, REQ-PLT-007 | — |
 | UN-8 | REQ-GH-001, REQ-WIN-002, REQ-OVR-002, REQ-CMT-005, REQ-CMT-007, REQ-CMT-009, REQ-AGT-008 | — |
 | UN-9 | REQ-WIN-007, REQ-WIN-008, REQ-CMT-004, REQ-CMT-008, REQ-PLT-005 | — |
 | UN-10 | REQ-GH-005, REQ-GH-007, REQ-QUE-005, REQ-WIN-001, REQ-DIF-005, REQ-DIF-007, REQ-DIF-013, REQ-DIF-014, REQ-PLT-003 | — |
@@ -68,6 +68,7 @@ The requirements listed are those that implement each hazard's controls, as the 
 | HAZ-29 | H4, H2 | RC-37, RC-38 | REQ-PLT-006, REQ-PLT-007 | S4 P1 Medium |
 | HAZ-30 | H1, H6 | RC-39, RC-04 | REQ-DIF-012, REQ-CMT-007 | S4 P1 Medium |
 | HAZ-31 | H1 | RC-40 | REQ-DIF-014 | S3 P1 Low |
+| HAZ-32 | H6 | RC-41 | REQ-QUE-010, REQ-QUE-011, REQ-GH-006 | S3 P1 Low |
 <!-- trace:end hazards-to-controls -->
 
 ## Verification coverage
@@ -79,7 +80,7 @@ highest, then live GitHub tests, then a verification record or use, then inspect
 | Coverage | Count | Requirements (REQ-…) |
 | --- | --- | --- |
 | Unit tests, fully | 34 | GH-003, GH-004, GH-007, QUE-001, QUE-002, QUE-003, QUE-004, QUE-008, WIN-008, OVR-001, DIF-001, DIF-002, CMT-001, CMT-007, CMT-008, AGT-001, AGT-002, AGT-003, AGT-004, AGT-005, AGT-006, AGT-008, AGT-009, AGT-010, AGT-011, CNV-001, CNV-002, CNV-003, CNV-004, KEY-001, CFG-002, CFG-003, CFG-004, CFG-005 |
-| Unit tests, partly (the rest is a gap) | 16 | GH-002, GH-006, QUE-007, QUE-009, OVR-004, OVR-005, DIF-003, DIF-004, DIF-006, DIF-008, DIF-012, DIF-013, DIF-014, CMT-009, AGT-007, KEY-003 |
+| Unit tests, partly (the rest is a gap) | 18 | GH-002, GH-006, QUE-007, QUE-009, QUE-010, QUE-011, OVR-004, OVR-005, DIF-003, DIF-004, DIF-006, DIF-008, DIF-012, DIF-013, DIF-014, CMT-009, AGT-007, KEY-003 |
 | UI scenarios (no unit tests) | 10 | QUE-006, WIN-001, WIN-003, WIN-007, DIF-009, DIF-011, CNV-005, CNV-006, KEY-002, KEY-004 |
 | Live GitHub tests only | 5 | DIF-007, CMT-002, CMT-005, CMT-006, AGT-012 |
 | A one-off scripted run or use (not repeatable) | 7 | WIN-006, DIF-005, DIF-010, PLT-001, PLT-005, PLT-006, PLT-007 |
@@ -87,7 +88,7 @@ highest, then live GitHub tests, then a verification record or use, then inspect
 | None yet | 9 | QUE-005, WIN-002, WIN-004, WIN-005, OVR-003, CMT-003, KEY-005, CFG-001, PLT-003 |
 | Proposed (not built) | 0 | — |
 
-87 requirements: 87 implemented and 0 proposed.
+89 requirements: 89 implemented and 0 proposed.
 <!-- trace:end coverage -->
 
 Most of the "one-off", "inspection only" and "none yet" rows have UI scenarios planned (`UI:…` after `Gap` in

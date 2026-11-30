@@ -1,8 +1,9 @@
 // The searches behind the review queue, and how their results are grouped and filtered.
 //
-// The queue is a list of sections, each the result of one GitHub search: the built-in ones (review requested, yours,
-// involving you) plus any from `[queue] searches` in `config.toml`. This file turns a search into `gh search prs`
-// arguments, keeps a PR in only the first section that finds it, and narrows sections by the queue's filter text.
+// The queue is a list of sections, each the result of one GitHub search on one host: the built-in ones (review
+// requested, yours, involving you) plus any from `[queue] searches` in `config.toml`, on each host the queue reads
+// (see `QueueHost`). This file turns a search into `gh search prs` arguments, keeps a PR in only the first section that
+// finds it, and narrows sections by the queue's filter text.
 
 import Foundation
 
@@ -12,6 +13,8 @@ public struct PullRequestSearch: Hashable, Sendable, Identifiable {
     public let name: String
     /// The search, in GitHub's search syntax, such as `repo:owner/name label:bug`.
     public let query: String
+    /// The one host the search runs on, lowercased, or `nil` to run it on every host the queue reads.
+    public let host: String?
 
     /// Section names are unique; `Settings.load(toml:)` drops repeats.
     public var id: String { name }
@@ -21,9 +24,11 @@ public struct PullRequestSearch: Hashable, Sendable, Identifiable {
     /// - Parameters:
     ///   - name: The section's heading.
     ///   - query: The search in GitHub's syntax. Open PRs only, unless it says otherwise (`is:closed`, `is:merged`).
-    public init(name: String, query: String) {
+    ///   - host: The one host to run it on, or `nil` for every host the queue reads.
+    public init(name: String, query: String, host: String? = nil) {
         self.name = name
         self.query = query
+        self.host = host?.lowercased()
     }
 
     /// Open PRs where the viewer's review is requested, directly or through a team.
@@ -77,26 +82,30 @@ public struct PullRequestSearch: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One section of the review queue: a search and what it found.
+/// One section of the review queue: a search on one host, and what it found.
 public struct QueueSection: Identifiable, Sendable, Equatable {
     /// The search this section shows.
     public let search: PullRequestSearch
+    /// The host it ran on, lowercased.
+    public let host: String
     /// The PRs found, most recently updated first; `nil` before the search first succeeds.
     public var prs: [PullRequest]?
     /// The message from the search's last failure, cleared by its next success.
     public var error: String?
 
-    /// Sections are identified by their search's name.
-    public var id: String { search.id }
+    /// Sections are identified by their host and their search's name.
+    public var id: String { "\(host) \(search.id)" }
 
     /// Creates a section.
     ///
     /// - Parameters:
     ///   - search: The search the section shows.
+    ///   - host: The host it ran on; it's lowercased.
     ///   - prs: The PRs found, in any order; they're sorted most recently updated first.
     ///   - error: Why the last search failed, if it did.
-    public init(search: PullRequestSearch, prs: [PullRequest]?, error: String? = nil) {
+    public init(search: PullRequestSearch, host: String, prs: [PullRequest]?, error: String? = nil) {
         self.search = search
+        self.host = host.lowercased()
         self.prs = prs?.sorted { $0.updatedAt > $1.updatedAt }
         self.error = error
     }
@@ -142,20 +151,25 @@ public enum ReviewRequestStatus: Equatable, Sendable {
 }
 
 extension QueueSection {
-    /// Reports whether reviews are requested of the viewer, from the built-in Review requested search.
+    /// Reports whether reviews are requested of the viewer, from the built-in Review requested search on every host.
     ///
     /// Pass the queue's own sections, not the result of `displayed(_:filter:)`: that drops PRs an earlier section
     /// already shows and PRs the filter hides, so its Review requested section can be empty while reviews wait.
     ///
     /// - Parameter sections: The queue's sections as loaded; `nil` before the first load.
-    /// - Returns: `clear` only when the search's last run succeeded and found nothing.
+    /// - Returns: `clear` only when the search's last run succeeded and found nothing on every host it ran on.
     public static func reviewRequestStatus(in sections: [QueueSection]?) -> ReviewRequestStatus {
         guard let sections else { return .unknown }
-        guard let section = sections.first(where: { $0.search == .reviewRequested }) else { return .notSearched }
-        // A failed search keeps its last results, so check the error before trusting an empty list.
-        if let error = section.error { return .failed(error) }
-        guard let prs = section.prs else { return .unknown }
-        return prs.isEmpty ? .clear : .waiting(prs.count)
+        let requested = sections.filter { $0.search == .reviewRequested }
+        guard !requested.isEmpty else { return .notSearched }
+        // A failed search keeps its last results, so check the errors before trusting an empty list.
+        if let error = requested.lazy.compactMap(\.error).first { return .failed(error) }
+        var count = 0
+        for section in requested {
+            guard let prs = section.prs else { return .unknown }
+            count += prs.count
+        }
+        return count == 0 ? .clear : .waiting(count)
     }
 }
 

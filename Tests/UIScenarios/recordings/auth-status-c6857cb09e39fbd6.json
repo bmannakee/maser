@@ -1,0 +1,11 @@
+{
+  "args" : [
+    "auth",
+    "status",
+    "--json",
+    "hosts"
+  ],
+  "status" : 0,
+  "stderr" : "",
+  "stdout" : "{\"hosts\":{\"github.com\":[{\"state\":\"success\",\"active\":true,\"host\":\"github.com\",\"login\":\"bmannakee\",\"tokenSource\":\"keyring\",\"scopes\":\"gist, read:org, repo\",\"gitProtocol\":\"https\"}]}}\n"
+}

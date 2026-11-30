@@ -423,6 +423,8 @@ import SwiftUI
             let status: Int32
             /// Where the answer came from: `override`, `recording`, `recorded` or `missing`.
             let source: String
+            /// `GH_HOST` as the command ran with it, if set.
+            let host: String?
         }
 
         /// Every `gh` command run so far, in order.
@@ -444,6 +446,8 @@ import SwiftUI
             let stderr: String?
             /// Seconds the fake waits before answering, to stand in for a stalled network.
             var delaySeconds: Double? = nil
+            /// The `GH_HOST` a command must run with to get this answer, or `nil` for any.
+            var host: String? = nil
         }
 
         /// Replaces the overrides of the fake `gh`; later commands that match one get its answer.

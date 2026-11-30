@@ -3,7 +3,7 @@
 // Maser runs `gh` as a subprocess, so the scenarios point `[github] gh` at this tool instead. Each recording is one
 // JSON file holding a `gh` command's exact arguments and what it printed. Scenarios can also write overrides that
 // answer matching commands differently, such as a failing search, a stalled one or a successful comment post, and
-// every command run is logged so a scenario can check what Maser sent. With `FAKE_GH_RECORD`, read-only commands go to
+// every command run is logged, with the `GH_HOST` it ran with, so a scenario can check what Maser sent. With `FAKE_GH_RECORD`, read-only commands go to
 // the real `gh` and are saved as new recordings; mutations are never sent to GitHub from here.
 //
 // Environment:
@@ -39,6 +39,8 @@ struct Override: Codable {
     let stderr: String?
     /// Seconds to wait before answering, to stand in for a stalled network.
     let delaySeconds: Double?
+    /// The `GH_HOST` the command must run with for the override to apply, or `nil` for any.
+    let host: String?
 }
 
 /// One line of the call log.
@@ -49,10 +51,14 @@ struct Call: Codable {
     let status: Int32
     /// Where the answer came from: `override`, `recording`, `recorded` or `missing`.
     let source: String
+    /// `GH_HOST` as the command ran with it, if set.
+    let host: String?
 }
 
 let environment = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
+/// The host `gh` was told to use through the environment, as maser does for queue searches.
+let ghHost = environment["GH_HOST"].flatMap { $0.isEmpty ? nil : $0 }
 
 /// Writes a message to standard error and exits with status 2, for problems with the fake itself.
 ///
@@ -120,7 +126,7 @@ func log(_ call: Call) {
 ///   - stderr: What to write to standard error.
 ///   - source: Where the answer came from, for the log.
 func finish(status: Int32, stdout: String, stderr: String, source: String) -> Never {
-    log(Call(args: arguments, status: status, source: source))
+    log(Call(args: arguments, status: status, source: source, host: ghHost))
     FileHandle.standardOutput.write(Data(stdout.utf8))
     FileHandle.standardError.write(Data(stderr.utf8))
     exit(status)
@@ -134,7 +140,8 @@ if let state = environment["FAKE_GH_STATE"],
 {
     guard let overrides = try? JSONDecoder().decode([Override].self, from: data) else { fail("can't read overrides.json") }
     let matched = overrides.first { override in
-        override.match.allSatisfy { needle in arguments.contains { $0.contains(needle) } }
+        (override.host == nil || override.host == ghHost)
+            && override.match.allSatisfy { needle in arguments.contains { $0.contains(needle) } }
     }
     if let matched {
         if let delay = matched.delaySeconds { Thread.sleep(forTimeInterval: delay) }
