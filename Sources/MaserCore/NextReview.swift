@@ -34,25 +34,29 @@ public struct NextReview: Sendable, Equatable {
 
     /// Forgets reviewed PRs that a load found no longer waiting for review.
     ///
-    /// A failed Review requested search keeps its last results (REQ-QUE-004), so it doesn't count as the PR leaving.
-    /// A queue without the section forgets them all.
+    /// A failed Review requested search keeps its last results (REQ-QUE-004), so it doesn't count as the PR leaving:
+    /// reviewed PRs on that search's host are kept. A queue without the section forgets them all.
     ///
     /// - Parameter sections: The queue's sections as loaded, before de-duplication and filtering.
     public mutating func loaded(_ sections: [QueueSection]) {
-        guard let section = sections.first(where: { $0.search == .reviewRequested }) else {
-            reviewed = []
-            return
+        let requested = sections.filter { $0.search == .reviewRequested }
+        reviewed = reviewed.filter { id in
+            requested.contains { section in
+                guard section.error == nil, let prs = section.prs else {
+                    return id.host()?.lowercased() == section.host
+                }
+                return prs.contains { $0.id == id }
+            }
         }
-        guard section.error == nil, let prs = section.prs else { return }
-        reviewed.formIntersection(prs.map(\.id))
     }
 
-    /// The PR to focus: the first shown in Review requested that the viewer hasn't just reviewed.
+    /// The PR to focus: the first shown in Review requested, host by host, that the viewer hasn't just reviewed.
     ///
     /// - Parameter displayed: The sections as shown, after de-duplication and the filter.
-    /// - Returns: The PR, or `nil` when the queue has no Review requested section or nothing left in it.
+    /// - Returns: The PR, or `nil` when the queue has no Review requested section or nothing left in any.
     public func target(in displayed: [QueueSection]) -> PullRequest.ID? {
-        displayed.first { $0.search == .reviewRequested }?.prs?.first { !reviewed.contains($0.id) }?.id
+        displayed.lazy.filter { $0.search == .reviewRequested }
+            .compactMap { $0.prs?.first { !reviewed.contains($0.id) }?.id }.first
     }
 
     /// Whether the queue's selection may move to the next review.

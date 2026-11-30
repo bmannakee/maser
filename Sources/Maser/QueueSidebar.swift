@@ -1,8 +1,9 @@
 // The review queue: the main window's sidebar.
 //
-// Lists open PRs in sections, one per search: review requested, yours, involving you, and any searches from
-// `config.toml`, with a filter box on top. The sections live in `ReviewQueue`, shared by every main window, so a new
-// window (such as the one a Dock click opens) shows the last results at once. `MainView` owns the selection, filter
+// Lists open PRs in sections, one per search on each host: review requested, yours, involving you, and any searches
+// from `config.toml`, with a filter box on top. Under it, the hosts searched and the account on each, because `gh`
+// can be logged in to more than one (HAZ-32). The sections live in `ReviewQueue`, shared by every main window, so a
+// new window (such as the one a Dock click opens) shows the last results at once. `MainView` owns the selection, filter
 // and focus, and handles the queue's keys.
 
 import MaserCore
@@ -15,8 +16,13 @@ final class ReviewQueue {
     /// The app's single queue.
     static let shared = ReviewQueue()
 
-    /// One section per search, in queue order, before de-duplication and filtering; `nil` before the first load.
+    /// One section per search on each host, in queue order, before de-duplication and filtering; `nil` before the
+    /// first load.
     private(set) var sections: [QueueSection]?
+    /// The hosts the last load searched, with the account on each, in queue order.
+    private(set) var hosts: [QueueHost] = []
+    /// What went wrong asking `gh` which hosts and accounts it has, if anything.
+    private(set) var hostsError: String?
     /// Whether a load is in progress.
     private(set) var isLoading = false
     /// When the sections last loaded.
@@ -25,50 +31,94 @@ final class ReviewQueue {
     private(set) var loadedAt: Date?
     /// Counts finished loads, so windows can act on each one even when the results haven't changed.
     private(set) var loads = 0
-    /// The searches the load in progress is running, if any.
-    private var loadingSearches: [PullRequestSearch]?
-    /// Set when the searches change during a load, so it runs again with the new ones.
+    /// The settings the load in progress is running with, if any.
+    private var loadingConfig: Config?
+    /// The settings the last load ran with.
+    private var loadedConfig: Config?
+    /// Set when the settings change during a load, so it runs again with the new ones.
     private var needsReload = false
+
+    /// The settings a load depends on, so a change to them reloads the queue.
+    struct Config: Equatable {
+        /// The searches, in queue order.
+        let searches: [PullRequestSearch]
+        /// `[github] hosts`, or `nil` for every host `gh` is logged in to.
+        let hosts: [String]?
+
+        /// The settings in `config.toml` now.
+        @MainActor static var current: Config {
+            let settings = ConfigStore.shared.settings
+            return Config(searches: settings.queueSearches, hosts: settings.githubHosts)
+        }
+    }
 
     /// Only `shared` exists.
     private init() {}
 
-    /// Runs the configured searches in parallel, keeping the current results on screen meanwhile.
+    /// Runs the configured searches on each host in parallel, keeping the current results on screen meanwhile.
     ///
     /// A search that fails keeps its last results and shows the error; the others still update.
     ///
-    /// - Parameter maxAge: Skip the fetch if the queue loaded less than this many seconds ago with the same searches;
+    /// - Parameter maxAge: Skip the fetch if the queue loaded less than this many seconds ago with the same settings;
     ///   `0` always fetches.
     func refresh(maxAge: TimeInterval = 0) async {
-        let searches = ConfigStore.shared.settings.queueSearches
         guard !isLoading else {
-            needsReload = needsReload || searches != loadingSearches
+            needsReload = needsReload || Config.current != loadingConfig
             return
         }
-        if let loadedAt, Date.now.timeIntervalSince(loadedAt) < maxAge, searches == sections?.map(\.search) { return }
+        if let loadedAt, Date.now.timeIntervalSince(loadedAt) < maxAge, Config.current == loadedConfig { return }
         isLoading = true
         defer {
             isLoading = false
-            loadingSearches = nil
+            loadingConfig = nil
         }
         repeat {
             needsReload = false
-            let searches = ConfigStore.shared.settings.queueSearches
-            loadingSearches = searches
-            await load(searches)
+            let config = Config.current
+            loadingConfig = config
+            await load(config)
+            loadedConfig = config
         } while needsReload
     }
 
-    /// Runs searches and replaces the sections with their results.
+    /// Finds the hosts to search, runs the searches on each, and replaces the sections with their results.
     ///
-    /// - Parameter searches: The searches, in queue order.
-    private func load(_ searches: [PullRequestSearch]) async {
+    /// A host that can't be searched, such as one `gh` isn't logged in to, shows why in its sections and keeps their
+    /// last results, as a failed search does.
+    ///
+    /// - Parameter config: The searches and hosts from the config.
+    private func load(_ config: Config) async {
+        let cli = GitHubCLI()
+        var logins: [GitHubLogin]?
+        var loginsError: String?
+        do { logins = try await cli.logins() } catch { loginsError = error.localizedDescription }
+        let hosts = QueueHost.resolve(
+            configured: config.hosts, pinned: config.searches.compactMap(\.host), logins: logins)
         let previous = Dictionary((sections ?? []).map { ($0.id, $0.prs) }, uniquingKeysWith: { first, _ in first })
+
+        guard !hosts.isEmpty else {
+            let error =
+                loginsError.map {
+                    "Couldn't ask gh which hosts it's logged in to: \($0) Set hosts under [github] in config.toml."
+                }
+                ?? "gh isn't logged in to any GitHub host. Run gh auth login in Terminal, then refresh."
+            hostsError = error
+            self.hosts = []
+            // Keep what was found before, marked as not current.
+            sections = sections?.map { QueueSection(search: $0.search, host: $0.host, prs: $0.prs, error: error) }
+            finishLoad()
+            return
+        }
+        hostsError = loginsError.map { "Couldn't ask gh which account it uses on each host: \($0)" }
+        self.hosts = hosts
+
+        let plan = PullRequestSearch.plan(config.searches, on: hosts)
         let results = await withTaskGroup(of: (Int, Result<[PullRequest], any Error>).self) { group in
-            let cli = GitHubCLI()
-            for (index, search) in searches.enumerated() {
+            for (index, entry) in plan.enumerated() where entry.host.problem == nil {
                 group.addTask {
-                    do { return (index, .success(try await cli.searchPullRequests(search))) } catch {
+                    do {
+                        return (index, .success(try await cli.searchPullRequests(entry.search, host: entry.host.name)))
+                    } catch {
                         return (index, .failure(error))
                     }
                 }
@@ -77,14 +127,23 @@ final class ReviewQueue {
             for await (index, result) in group { results[index] = result }
             return results
         }
-        sections = searches.enumerated().map { index, search in
+        sections = plan.enumerated().map { index, entry in
+            let (host, search) = entry
+            let id = QueueSection(search: search, host: host.name, prs: nil).id
             switch results[index] {
-            case let .success(prs): QueueSection(search: search, prs: prs)
+            case let .success(prs): return QueueSection(search: search, host: host.name, prs: prs)
             case let .failure(error):
-                QueueSection(search: search, prs: previous[search.id] ?? nil, error: error.localizedDescription)
-            case nil: QueueSection(search: search, prs: previous[search.id] ?? nil)
+                return QueueSection(
+                    search: search, host: host.name, prs: previous[id] ?? nil, error: error.localizedDescription)
+            case nil:
+                return QueueSection(search: search, host: host.name, prs: previous[id] ?? nil, error: host.problem)
             }
         }
+        finishLoad()
+    }
+
+    /// Marks a load finished, so windows act on it.
+    private func finishLoad() {
         loadedAt = .now
         loads += 1
     }
@@ -118,6 +177,7 @@ struct QueueSidebar: View {
         VStack(spacing: 0) {
             filterBar
             Divider()
+            hostsBar
             content
         }
         .toolbar {
@@ -158,6 +218,42 @@ struct QueueSidebar: View {
         .help("Filter by title, repository, author or #number", .filter)
     }
 
+    /// The hosts searched and the account on each, so a queue read from an unexpected host or account shows it.
+    ///
+    /// Shown whenever the queue knows its hosts, even with one, because which host `gh` picks changes with its logins.
+    @ViewBuilder
+    private var hostsBar: some View {
+        if !queue.hosts.isEmpty || queue.hostsError != nil {
+            let text = queue.hosts.map(\.label).joined(separator: ", ")
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(queue.hosts) { host in
+                    Label(host.label, systemImage: "server.rack")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(
+                            host.account == nil
+                                ? "Searched on \(host.name); gh didn't say which account."
+                                : "Searched on \(host.name) as @\(host.account ?? ""), the account gh has active there.")
+                }
+                if let error = queue.hostsError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill").lineLimit(3)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .shownText("queue-hosts", text + (queue.hostsError.map { " | \($0)" } ?? ""))
+            Divider()
+        }
+    }
+
+    /// Whether the queue searched more than one host, so each section's heading names its host.
+    private var namesHosts: Bool {
+        Set((queue.sections ?? []).map(\.host)).count > 1
+    }
+
     /// The sections, or a progress or empty state.
     @ViewBuilder
     private var content: some View {
@@ -179,7 +275,10 @@ struct QueueSidebar: View {
     @ViewBuilder
     private var emptyQueue: some View {
         let searched = queue.sections ?? []
-        if searched.isEmpty {
+        if searched.isEmpty, queue.hostsError != nil {
+            // The hosts bar above says what went wrong.
+            Spacer()
+        } else if searched.isEmpty {
             Text(Self.noSearchesHint)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -192,7 +291,7 @@ struct QueueSidebar: View {
                 ForEach(searched) { section in
                     Section {
                     } header: {
-                        SectionHeader(search: section.search, count: 0)
+                        SectionHeader(section: section, namesHost: namesHosts, count: 0)
                     }
                 }
             }
@@ -228,7 +327,7 @@ struct QueueSidebar: View {
                             PullRequestRow(pr: pr, isOpen: pr.id == openID)
                         }
                     } header: {
-                        SectionHeader(search: section.search, count: section.prs?.count ?? 0)
+                        SectionHeader(section: section, namesHost: namesHosts, count: section.prs?.count ?? 0)
                     }
                 }
             }
@@ -250,17 +349,26 @@ struct QueueSidebar: View {
     }
 }
 
-/// A section's heading: its name, how many PRs it shows, and its query as a tooltip.
+/// A section's heading: its name, its host when the queue has more than one, how many PRs it shows, and its query and
+/// host as a tooltip.
 private struct SectionHeader: View {
-    let search: PullRequestSearch
+    let section: QueueSection
+    /// Whether to name the host, because the queue searched more than one.
+    let namesHost: Bool
     let count: Int
 
     var body: some View {
         HStack {
-            Text(search.name)
+            Text(section.search.name)
+            if namesHost {
+                Text(section.host).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
             Text("\(count)").foregroundStyle(.tertiary)
         }
-        .help(search.query)
+        .help("\(section.search.query) on \(section.host)")
+        .shownText(
+            "queue-section \(section.id)",
+            namesHost ? "\(section.search.name) \(section.host)" : section.search.name)
     }
 }
 

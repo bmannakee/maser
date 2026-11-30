@@ -1,7 +1,8 @@
 // The non-key settings in `config.toml`.
 //
 // Alongside the key bindings (see `Keymap`), the config file has a few plain settings: how the Files tab shows a file
-// at first, where `gh` is when the app can't find it, the review queue's sections, and the review agent's settings.
+// at first, where `gh` is when the app can't find it, the review queue's hosts and sections, and the review agent's
+// settings.
 // `Settings.load(toml:)` reads them, falling back to defaults and reporting problems the same way the keymap does.
 
 import Foundation
@@ -25,6 +26,9 @@ public struct Settings: Equatable, Sendable {
     ///
     /// A diff or a file's contents get twice as long.
     public var ghTimeoutSeconds = 60
+    /// The hosts the review queue searches, in order; `[github] hosts` in the config. `nil` means every host `gh` is
+    /// logged in to.
+    public var githubHosts: [String]?
     /// The review queue's sections, in order: the built-ins `[queue] sections` picks, then `[queue] searches`.
     public var queueSearches = PullRequestSearch.builtIns.map(\.value)
     /// The review agent's settings; the `[agent]` table.
@@ -77,6 +81,7 @@ public struct Settings: Equatable, Sendable {
         if let github = file.github {
             settings.ghPath = github.ghPath
             settings.ghTimeoutSeconds = github.timeoutSeconds ?? settings.ghTimeoutSeconds
+            settings.githubHosts = github.hosts
             problems += github.problems
         }
         if let queue = file.queue {
@@ -114,10 +119,19 @@ public struct Settings: Equatable, Sendable {
                 problems.append("[queue] searches[\(index)]: needs both name and query")
                 continue
             }
-            for key in entry.keys.sorted() where key != "name" && key != "query" {
+            for key in entry.keys.sorted() where !["name", "query", "host"].contains(key) {
                 problems.append("[queue] searches[\(index)]: unknown setting \"\(key)\"")
             }
-            searches.append(PullRequestSearch(name: name, query: query))
+            var host: String?
+            if let value = entry["host"] {
+                host = hostName(value)
+                if host == nil {
+                    problems.append(
+                        "[queue] searches[\(index)]: host \"\(value)\" isn't a host name, such as \"github.example.com\"; searching every host"
+                    )
+                }
+            }
+            searches.append(PullRequestSearch(name: name, query: query, host: host))
         }
         // Sections are identified by name, so a repeat would confuse the list.
         var names: Set<String> = []
@@ -128,6 +142,18 @@ public struct Settings: Equatable, Sendable {
             }
             return true
         }
+    }
+
+    /// Reads a host name from the config, such as `github.example.com`.
+    ///
+    /// - Parameter text: What the config says.
+    /// - Returns: The host, lowercased and trimmed, or `nil` if it's blank or has a scheme, a path, a port or spaces.
+    static func hostName(_ text: String) -> String? {
+        let host = text.trimmingCharacters(in: .whitespaces).lowercased()
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-")
+        guard !host.isEmpty, host.unicodeScalars.allSatisfy(allowed.contains), host.first != ".", host.last != "."
+        else { return nil }
+        return host
     }
 
     /// The tables of `config.toml` that hold settings; other tables are ignored.
@@ -144,6 +170,8 @@ public struct Settings: Equatable, Sendable {
         var ghPath: String?
         /// The timeout, if set to a valid value.
         var timeoutSeconds: Int?
+        /// The queue's hosts, if set to at least one valid host.
+        var hosts: [String]?
         /// A message for each unknown key or bad value.
         var problems: [String] = []
 
@@ -164,6 +192,24 @@ public struct Settings: Equatable, Sendable {
                         timeoutSeconds = seconds
                     } else {
                         problems.append("\(name): expected a number of seconds above 0, such as 60")
+                    }
+                case "hosts":
+                    guard let entries = try? container.decode([String].self, forKey: key) else {
+                        problems.append("\(name): expected a list of hosts, such as [\"github.example.com\"]")
+                        continue
+                    }
+                    var valid: [String] = []
+                    for entry in entries {
+                        if let host = Settings.hostName(entry) {
+                            if !valid.contains(host) { valid.append(host) }
+                        } else {
+                            problems.append("\(name): \"\(entry)\" isn't a host name, such as \"github.example.com\"")
+                        }
+                    }
+                    if valid.isEmpty {
+                        problems.append("\(name): no hosts listed, so the queue searches every host gh is logged in to")
+                    } else {
+                        hosts = valid
                     }
                 default:
                     problems.append("[github] unknown setting \"\(key.stringValue)\"")
@@ -278,14 +324,18 @@ public struct Settings: Equatable, Sendable {
         # How many seconds to wait for gh before giving up, so a stalled network shows a message rather than
         # loading forever. Loading a diff gets twice as long.
         # timeout = 60
+        # The hosts the review queue searches, each as the account gh has active there (gh auth switch picks
+        # it). Unset, it searches every host gh is logged in to (gh auth status).
+        # hosts = ["github.com", "github.example.com"]
 
         # The review queue's sections. Built-ins: "review-requested", "yours" (PRs you wrote) and "involving"
         # (you commented, were mentioned or are assigned). Searches use GitHub's syntax and show open PRs
         # unless they say otherwise (is:closed, is:merged). A PR shows only in the first section that has it.
+        # Each section runs on every host the queue searches, unless a search names its own host.
         [queue]
         # sections = ["review-requested", "yours", "involving"]
         # searches = [
-        #   { name = "maser", query = "repo:bmannakee/maser" },
+        #   { name = "maser", query = "repo:bmannakee/maser", host = "github.com" },
         #   { name = "Needs review", query = "org:my-org label:\\"needs review\\"" },
         # ]
 

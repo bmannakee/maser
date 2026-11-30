@@ -151,17 +151,24 @@ view = "full"                   # open files in full; the default is "hunks"
 [github]
 gh = "~/.local/bin/gh"          # only if Maser can't find gh
 timeout = 60                    # seconds to wait for gh before giving up; a diff gets twice as long
+hosts = ["github.example.com"]  # hosts the queue searches; default: every host gh is logged in to
 
 [queue]
 sections = ["review-requested", "yours"]   # built-in sections to show; default adds "involving"
 searches = [                               # more sections, in GitHub's search syntax
-  { name = "maser", query = "repo:bmannakee/maser" },
+  { name = "maser", query = "repo:bmannakee/maser", host = "github.com" },   # only on this host
   { name = "Team", query = "org:my-org team-review-requested:my-org/backend" },
 ]
 ```
 
 Queue searches show open PRs unless the query picks a state (`is:closed`, `is:merged`). Quote phrases as on GitHub,
 with TOML escapes: `query = "label:\"needs review\""`. Hover a section's heading to see its query.
+
+The queue searches every host `gh` is logged in to (`gh auth status`), each as the account `gh` has active there
+(`gh auth switch` changes it), unless `[github] hosts` lists the hosts to search. Each section runs on every host, unless
+its search names a `host`. The top of the queue names each host and account it searched, and with more than one host each
+section's heading names its host. A host that fails (not logged in, VPN down) shows why in its own sections; the others
+still load.
 
 maser looks for `gh` in Homebrew, MacPorts, Nix, `~/.local/bin` and mise or asdf shims, then asks your login shell. Set `[github] gh` if it's somewhere else.
 

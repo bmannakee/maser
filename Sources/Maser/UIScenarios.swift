@@ -24,7 +24,8 @@
         /// Every scenario, in the order `scripts/check-ui` runs them.
         static let all: [UIScenario] = [
             queueKeys, keyRouting, tabAndPaneStress, commentBoxKeepsFocus, typingPausesKeys, postComment,
-            queueSearchFails, switchPRsKeepsState, longLinesWrap, diffNamesFile, overviewShowsAge, headMovedBlocksPosting,
+            queueSearchFails, queueTwoHosts, switchPRsKeepsState, longLinesWrap, diffNamesFile, overviewShowsAge,
+            headMovedBlocksPosting,
             namesPRAndAccount,
             draftSurvivesRelaunch, closedPRLeavesPane, agentConversation, agentOffUntilAllowed, agentFollowsHead,
             canvasShowsDiagram, canvasRejectsScript, canvasFollowsCitation, agentCommentsMarked, ghTimesOut, largePRNeedsClone,
@@ -309,6 +310,79 @@
             try app.expect(
                 searchesAfter - searchesBefore == before.count, "every section searched again",
                 "\(searchesAfter - searchesBefore)")
+        }
+
+        /// A second `gh` login adds a host: each host gets its own labelled sections, and one failing leaves the other.
+        static let queueTwoHosts = UIScenario(
+            "queue-two-hosts",
+            "REQ-QUE-010, REQ-QUE-011: Each host gh is logged in to gets its own sections, labelled; a failing host keeps the others"
+        ) { app in
+            let dotCom = "github.com"
+            let work = "github.example.com"
+            let searches = { (host: String) in
+                app.ghCalls.filter { $0.args.starts(with: ["search", "prs"]) && $0.host == host }.count
+            }
+            try await app.waitUntil("the queue names its one host and the account") {
+                ShownText.values["queue-hosts"] == "github.com · @bmannakee"
+            }
+            let launch = ReviewQueue.shared.sections ?? []
+            try app.expect(
+                !launch.isEmpty && launch.allSatisfy { $0.host == dotCom && $0.error == nil },
+                "every section is on github.com", app.summary)
+            try app.expect(
+                searches(dotCom) == launch.count
+                    && app.ghCalls.allSatisfy { !$0.args.starts(with: ["search"]) || $0.host != nil },
+                "every search named its host", "\(app.ghCalls.map { "\($0.host ?? "-") \($0.args.prefix(2))" })")
+            let headerAtLaunch = ShownText.values["queue-section github.com \(launch[0].search.name)"]
+            try app.expect(
+                headerAtLaunch == launch[0].search.name, "with one host, headings don't repeat it", headerAtLaunch ?? "nothing")
+
+            // `gh auth login` to a work server adds a host. Its Closed search fails; its Merged search finds one PR.
+            let status = #"""
+                {"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"bmannakee",\#
+                "tokenSource":"keyring","gitProtocol":"https"}],"github.example.com":[{"state":"success","active":true,\#
+                "host":"github.example.com","login":"octo-work","tokenSource":"keyring","gitProtocol":"https"}]}}
+                """#
+            let workPR = #"""
+                [{"number":7,"title":"A work change","url":"https://github.example.com/acme/api/pull/7",\#
+                "repository":{"name":"api","nameWithOwner":"acme/api"},"author":{"login":"colleague"},\#
+                "updatedAt":"2026-11-30T12:00:00Z","isDraft":false}]
+                """#
+            try app.overrideGH([
+                .init(match: ["auth", "status"], status: 0, stdout: status, stderr: nil),
+                .init(match: ["search", "is:unmerged"], status: 1, stdout: nil, stderr: "HTTP 502: Bad Gateway", host: work),
+                .init(match: ["search", "prs"], status: 0, stdout: workPR, stderr: nil, host: work),
+            ])
+            try await app.press("r")
+            try await app.waitUntil("the work host's sections load") {
+                !ReviewQueue.shared.isLoading && (ReviewQueue.shared.sections ?? []).contains { $0.host == work }
+            }
+            let sections = ReviewQueue.shared.sections ?? []
+            try app.expect(
+                sections.map(\.host) == Array(repeating: dotCom, count: launch.count)
+                    + Array(repeating: work, count: launch.count),
+                "each host has its own sections, host by host", "\(sections.map(\.id))")
+            let hosts = ShownText.values["queue-hosts"]
+            try app.expect(
+                hosts == "github.com · @bmannakee, github.example.com · @octo-work", "the queue names both hosts and accounts",
+                hosts ?? "nothing")
+            for section in sections {
+                let header = ShownText.values["queue-section \(section.id)"]
+                try app.expect(
+                    header == "\(section.search.name) \(section.host)", "each heading names its host", header ?? "nothing")
+            }
+            let workSections = sections.filter { $0.host == work }
+            try app.expect(
+                workSections.contains { $0.error?.contains("Bad Gateway") == true }
+                    && workSections.contains { $0.error == nil && $0.prs?.map(\.number) == [7] },
+                "the work host's failed search shows its error beside its other section", "\(workSections)")
+            let dotComSections = sections.filter { $0.host == dotCom }
+            try app.expect(
+                dotComSections.map(\.prs) == launch.map(\.prs) && dotComSections.allSatisfy { $0.error == nil },
+                "github.com's sections are unchanged by the other host's failure", app.summary)
+            try app.expect(
+                searches(dotCom) == 2 * launch.count && searches(work) == launch.count,
+                "the refresh searched each host once per search", "\(searches(dotCom)) and \(searches(work))")
         }
 
         /// Adds the built-in Review requested search to the queue, answered by the fake `gh` as given.

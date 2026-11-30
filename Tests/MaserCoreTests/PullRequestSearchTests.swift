@@ -46,13 +46,13 @@ import Testing
     /// Keeps each PR only in the first section that has it, sorts by last update, and hides empty sections.
     @Test("REQ-QUE-002, REQ-QUE-004: Displayed deduplicates") func displayedDeduplicates() {
         let sections = [
-            QueueSection(search: .reviewRequested, prs: [Self.pr(1, age: 100), Self.pr(2, age: 10)]),
-            QueueSection(search: .yours, prs: [Self.pr(2), Self.pr(3)]),
-            QueueSection(search: .involving, prs: [Self.pr(1)]),
-            QueueSection(search: PullRequestSearch(name: "Broken", query: "x"), prs: nil, error: "bad query"),
+            QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(1, age: 100), Self.pr(2, age: 10)]),
+            QueueSection(search: .yours, host: "github.com", prs: [Self.pr(2), Self.pr(3)]),
+            QueueSection(search: .involving, host: "github.com", prs: [Self.pr(1)]),
+            QueueSection(search: PullRequestSearch(name: "Broken", query: "x"), host: "github.com", prs: nil, error: "bad query"),
         ]
         let shown = QueueSection.displayed(sections)
-        #expect(shown.map(\.id) == ["Review requested", "Yours", "Broken"])
+        #expect(shown.map(\.search.name) == ["Review requested", "Yours", "Broken"])
         #expect(shown[0].prs?.map(\.number) == [2, 1])
         #expect(shown[1].prs?.map(\.number) == [3])
         #expect(shown[2].error == "bad query")
@@ -60,33 +60,42 @@ import Testing
 
     /// Nothing is waiting only when the Review requested search itself succeeded and found nothing.
     @Test("REQ-QUE-008: Review request status is clear only on an empty, successful search") func reviewRequestStatus() {
-        let other = QueueSection(search: .yours, prs: [Self.pr(3)])
+        let other = QueueSection(search: .yours, host: "github.com", prs: [Self.pr(3)])
         #expect(QueueSection.reviewRequestStatus(in: nil) == .unknown)
         #expect(QueueSection.reviewRequestStatus(in: []) == .notSearched)
         #expect(QueueSection.reviewRequestStatus(in: [other]) == .notSearched)
-        #expect(QueueSection.reviewRequestStatus(in: [QueueSection(search: .reviewRequested, prs: nil), other]) == .unknown)
-        #expect(QueueSection.reviewRequestStatus(in: [QueueSection(search: .reviewRequested, prs: []), other]) == .clear)
         #expect(
-            QueueSection.reviewRequestStatus(in: [other, QueueSection(search: .reviewRequested, prs: [Self.pr(1), Self.pr(2)])])
+            QueueSection.reviewRequestStatus(in: [QueueSection(search: .reviewRequested, host: "github.com", prs: nil), other])
+                == .unknown)
+        #expect(
+            QueueSection.reviewRequestStatus(in: [QueueSection(search: .reviewRequested, host: "github.com", prs: []), other])
+                == .clear)
+        #expect(
+            QueueSection.reviewRequestStatus(in: [
+                other, QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(1), Self.pr(2)]),
+            ])
                 == .waiting(2))
         // A failed search that found nothing last time is not an all-clear.
         #expect(
-            QueueSection.reviewRequestStatus(in: [QueueSection(search: .reviewRequested, prs: [], error: "HTTP 502")])
+            QueueSection.reviewRequestStatus(in: [
+                QueueSection(search: .reviewRequested, host: "github.com", prs: [], error: "HTTP 502")
+            ])
                 == .failed("HTTP 502"))
         // A search of the user's own with the same query isn't the built-in one, so it promises nothing.
         let lookalike = PullRequestSearch(name: "Reviews", query: "review-requested:@me")
-        #expect(QueueSection.reviewRequestStatus(in: [QueueSection(search: lookalike, prs: [])]) == .notSearched)
+        #expect(
+            QueueSection.reviewRequestStatus(in: [QueueSection(search: lookalike, host: "github.com", prs: [])]) == .notSearched)
     }
 
     /// Displaying can empty Review requested while reviews wait, so the status must come from the loaded sections.
     @Test("REQ-QUE-008: Review request status ignores de-duplication and the filter") func reviewRequestStatusUsesLoadedSections()
     {
         let sections = [
-            QueueSection(search: .involving, prs: [Self.pr(1)]),
-            QueueSection(search: .reviewRequested, prs: [Self.pr(1)]),
+            QueueSection(search: .involving, host: "github.com", prs: [Self.pr(1)]),
+            QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(1)]),
         ]
         let shown = QueueSection.displayed(sections)
-        #expect(shown.map(\.id) == ["Involving you"])
+        #expect(shown.map(\.search.name) == ["Involving you"])
         #expect(QueueSection.displayed(sections, filter: "no-such-title").isEmpty)
         #expect(QueueSection.reviewRequestStatus(in: sections) == .waiting(1))
     }
@@ -94,13 +103,13 @@ import Testing
     /// A PR is gone only when no section has it any more; one section dropping it, or a failed search, isn't enough.
     @Test("REQ-WIN-008: Finds PRs that left the queue") func removedPRs() {
         let before = [
-            QueueSection(search: .reviewRequested, prs: [Self.pr(1), Self.pr(2)]),
-            QueueSection(search: .involving, prs: [Self.pr(2), Self.pr(3)]),
+            QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(1), Self.pr(2)]),
+            QueueSection(search: .involving, host: "github.com", prs: [Self.pr(2), Self.pr(3)]),
         ]
         let after = [
-            QueueSection(search: .reviewRequested, prs: [Self.pr(4)]),
+            QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(4)]),
             // Failed, keeping its last results.
-            QueueSection(search: .involving, prs: [Self.pr(2), Self.pr(3)], error: "HTTP 502"),
+            QueueSection(search: .involving, host: "github.com", prs: [Self.pr(2), Self.pr(3)], error: "HTTP 502"),
         ]
         #expect(QueueSection.removedPRs(from: before, to: after) == [Self.pr(1).id])
         #expect(QueueSection.removedPRs(from: nil, to: after).isEmpty)
@@ -112,7 +121,7 @@ import Testing
     @Test("REQ-QUE-003: Filters") func filters() {
         let sections = [
             QueueSection(
-                search: .reviewRequested,
+                search: .reviewRequested, host: "github.com",
                 prs: [
                     Self.pr(12, "Fix the parser", repo: "acme/api", author: "bo"),
                     Self.pr(120, "Add docs", repo: "acme/web", author: "cy"),
@@ -137,9 +146,9 @@ import Testing
     @Test("REQ-QUE-007: Section starts") func sectionStarts() {
         // Positions: section A is 0–1, B is empty, C is 2–4.
         let sections = [
-            QueueSection(search: .reviewRequested, prs: [Self.pr(1), Self.pr(2)]),
-            QueueSection(search: .yours, prs: []),
-            QueueSection(search: .involving, prs: [Self.pr(3), Self.pr(4), Self.pr(5)]),
+            QueueSection(search: .reviewRequested, host: "github.com", prs: [Self.pr(1), Self.pr(2)]),
+            QueueSection(search: .yours, host: "github.com", prs: []),
+            QueueSection(search: .involving, host: "github.com", prs: [Self.pr(3), Self.pr(4), Self.pr(5)]),
         ]
         #expect(QueueSection.sectionStart(from: nil, in: sections, forward: true) == 0)
         #expect(QueueSection.sectionStart(from: 0, in: sections, forward: true) == 2)
@@ -161,15 +170,17 @@ struct LivePullRequestSearchTests {
     @Test("REQ-QUE-001: Searches") func searches() async throws {
         let cli = GitHubCLI()
         let merged = try await cli.searchPullRequests(
-            PullRequestSearch(name: "Merged", query: "repo:bmannakee/maser is:merged"), limit: 5)
+            PullRequestSearch(name: "Merged", query: "repo:bmannakee/maser is:merged"), host: "github.com", limit: 5)
         #expect(!merged.isEmpty)
         #expect(merged.allSatisfy { $0.repository.nameWithOwner == "bmannakee/maser" })
         for search in PullRequestSearch.builtIns.map(\.value) {
-            _ = try await cli.searchPullRequests(search, limit: 5)
+            _ = try await cli.searchPullRequests(search, host: "github.com", limit: 5)
         }
         // A quoted phrase must reach GitHub as one phrase.
         let quoted = try await cli.searchPullRequests(
-            PullRequestSearch(name: "Quoted", query: #"repo:bmannakee/maser is:merged in:title "lower minimums""#), limit: 5)
+            PullRequestSearch(name: "Quoted", query: #"repo:bmannakee/maser is:merged in:title "lower minimums""#),
+            host: "github.com",
+            limit: 5)
         #expect(quoted.map(\.number) == [10])
     }
 }

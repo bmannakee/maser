@@ -203,17 +203,37 @@ public struct GitHubCLI: Sendable {
             .last { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Runs a pull request search, such as one section of the review queue.
+    /// Runs a pull request search on one host, such as one section of the review queue.
+    ///
+    /// `gh search prs` has no host flag, so the host goes in `GH_HOST`. Without it `gh` would pick a host by its own
+    /// rule, which changes when the user logs in to another host (HAZ-32).
     ///
     /// - Parameters:
     ///   - search: The search; open PRs only unless its query picks a state.
+    ///   - host: The host to search, such as `github.com`.
     ///   - limit: The most PRs to return.
     /// - Returns: The PRs in the order `gh search prs` returns them.
     /// - Throws: `GitHubCLIError.failed` if `gh` fails, for example on a query GitHub can't parse, or a decoding error
     ///   if its output isn't the expected JSON.
     @concurrent
-    public func searchPullRequests(_ search: PullRequestSearch, limit: Int = 100) async throws -> [PullRequest] {
-        try PullRequest.decodeList(from: await run(Self.searchArguments(for: search, limit: limit)))
+    public func searchPullRequests(_ search: PullRequestSearch, host: String, limit: Int = 100) async throws
+        -> [PullRequest]
+    {
+        try PullRequest.decodeList(
+            from: await run(Self.searchArguments(for: search, limit: limit), environment: ["GH_HOST": host]))
+    }
+
+    /// Lists the accounts `gh` is logged in with, on every host.
+    ///
+    /// `gh` checks each account's token as it answers, so a host it can't reach comes back with an error state rather
+    /// than failing the call.
+    ///
+    /// - Returns: Every account on every host, from `gh auth status --json hosts`.
+    /// - Throws: `GitHubCLIError.failed` if `gh` fails, for example a `gh` too old to have `--json` here, or a decoding
+    ///   error if its output isn't the expected JSON.
+    @concurrent
+    public func logins() async throws -> [GitHubLogin] {
+        try GitHubLogin.decodeList(from: await run(["auth", "status", "--json", "hosts"]))
     }
 
     /// The `gh` arguments for a pull request search.
@@ -376,14 +396,16 @@ public struct GitHubCLI: Sendable {
     /// - Parameters:
     ///   - arguments: The arguments to pass to `gh`, not including the executable.
     ///   - slow: Whether the call fetches something large, such as a diff, and gets twice the timeout.
+    ///   - environment: Variables to set for `gh`, such as `GH_HOST`, on top of maser's own.
     /// - Returns: Everything `gh` wrote to standard output.
     /// - Throws: `GitHubCLIError.timedOut` if it ran past the timeout, `GitHubCLIError.failed` with `gh`'s standard error
     ///   if it exits with a non-zero status, the errors from `executable()` if `gh` can't be found, or the error from
     ///   `Process.run()` if it can't be launched.
     @concurrent
-    func run(_ arguments: [String], slow: Bool = false) async throws -> Data {
+    func run(_ arguments: [String], slow: Bool = false, environment: [String: String] = [:]) async throws -> Data {
         let seconds = Self.timeout.withLock { $0 } * (slow ? 2 : 1)
-        let result = try await Subprocess.run(try await Self.executable(), arguments, timeout: .seconds(seconds))
+        let result = try await Subprocess.run(
+            try await Self.executable(), arguments, timeout: .seconds(seconds), environment: environment)
         if result.timedOut {
             throw GitHubCLIError.timedOut(seconds: seconds, mayHaveWritten: Self.isWrite(arguments))
         }
