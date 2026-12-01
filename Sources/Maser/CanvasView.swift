@@ -2,9 +2,13 @@
 //
 // The canvas shows one diagram at a time, labeled as the agent's with the commit it describes, with the agent's
 // elements listed under it: each one's change mark, citation, and anything the grounding check found. Choosing an
-// element opens its lines. The SVG is shown in a web view with page JavaScript off, a content security policy that
-// allows no network, and every navigation refused (RC-28). A diagram can also open in a window of its own.
+// element opens its lines. A Mermaid diagram's SVG is shown in a web view with page JavaScript off, a content security
+// policy that allows no network, and every navigation refused (RC-28). A Blueprint diagram is drawn natively by
+// Blueprint's Metal canvas, read-only, with its selection kept in step with the element list. A diagram can also open
+// in a window of its own.
 
+import BlueprintCore
+import BlueprintRenderer
 import MaserCore
 import SwiftUI
 import WebKit
@@ -53,7 +57,7 @@ struct CanvasView: View {
                     .padding(.horizontal, 8)
                     .shownText("canvas-unsourced", "unsourced")
                 }
-                SVGView(svg: drawn.svg)
+                DiagramPicture(drawn: drawn, agent: agent)
                     .frame(minHeight: 200)
                 Divider()
                 DiagramElementList(agent: agent, drawn: drawn)
@@ -187,10 +191,51 @@ struct DiagramWindow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(8)
-            SVGView(svg: drawn.svg)
+            DiagramPicture(drawn: drawn, agent: nil)
         }
         .navigationTitle(drawn.diagram.title)
         .frame(minWidth: 480, minHeight: 360)
+    }
+}
+
+/// A diagram's picture: Blueprint's native canvas for a Blueprint diagram, otherwise the SVG.
+private struct DiagramPicture: View {
+    let drawn: AgentDiagram
+    /// The conversation, to keep the selection in step with the element list and open citations; nil in a window of
+    /// its own, where the picture is only looked at.
+    let agent: AgentSession?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let document = drawn.blueprintDocument {
+            let marks = BlueprintDiagram.annotations(for: drawn, in: document)
+            let elements = drawn.diagram.elements
+            let selected = agent?.selectedElement.flatMap { elements[safe: $0]?.id }
+            BlueprintCanvasView(
+                document: document,
+                mode: .review,
+                theme: colorScheme == .dark ? .blueprintDark : .blueprintLight,
+                grid: GridConfig(enabled: true, style: .dots, opacity: 0.55, showOrigin: false),
+                selectedElementID: selected,
+                nodeAnnotations: marks.nodes,
+                edgeAnnotations: marks.edges,
+                autoFitOnDocumentChange: true,
+                focusOnSelectionChange: agent != nil,
+                onSelectElement: { id in
+                    guard let agent else { return }
+                    agent.selectedElement = id.flatMap { id in elements.firstIndex { $0.id == id } }
+                },
+                onActivateElement: { id, _ in
+                    // The element's checked citation is opened, not the node's codeRef, which the agent wrote.
+                    guard let agent, let index = elements.firstIndex(where: { $0.id == id }) else { return }
+                    agent.selectedElement = index
+                    agent.openCitation(of: elements[index])
+                }
+            )
+            .shownText("canvas-blueprint", "\(document.nodes.count) nodes, \(document.edges.count) edges")
+        } else {
+            SVGView(svg: drawn.svg)
+        }
     }
 }
 

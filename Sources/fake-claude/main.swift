@@ -8,6 +8,9 @@
 // - containing "outside": tries to read /etc/hosts and reports it refused, as `dontAsk` mode would;
 // - containing "comment": calls add_review_comment on line 3 of COMMENT-TEST.md, which test PR #1 adds;
 // - containing "draw unsafe": calls show_diagram with a `click` directive, which Maser must refuse;
+// - containing "draw blueprint": calls show_diagram with the door as a Blueprint diagram: its `obstructed` edge cites
+//   lines the PR doesn't change, and its `readme` node cites COMMENT-TEST.md:3, which the PR adds, through a `codeRef`
+//   only, unmarked;
 // - containing "draw": calls show_diagram with a door diagram whose `edge2` cites lines the PR doesn't change;
 // - anything else: answers "You said: …".
 //
@@ -140,20 +143,42 @@ while let line = readLine() {
         answer = "Commented: \(content)"
     } else if text.contains("draw"), let server {
         let unsafe = text.contains("unsafe")
+        let blueprint = text.contains("blueprint")
         let source =
             unsafe
             ? "flowchart LR\n    A --> B\n    click A callback"
             : "stateDiagram-v2\n    [*] --> closed\n    closed --> opening: open\n    closing --> opening: obstructed\n    readme --> closed: test"
-        let arguments: [String: Any] = [
-            "title": unsafe ? "Unsafe" : "Door (fake)", "format": "mermaid", "source": source,
-            "elements": unsafe
-                ? [[String: Any]]()
-                : [
+        let blueprintSource = #"""
+            {"upsertNodes": [
+              {"id": "closed", "title": "closed", "kind": "state"},
+              {"id": "opening", "title": "opening", "kind": "state"},
+              {"id": "closing", "title": "closing", "kind": "state"},
+              {"id": "readme", "title": "readme", "kind": "note", "codeRef": {"path": "COMMENT-TEST.md", "line": 3}}],
+             "upsertEdges": [
+              {"id": "open", "fromNode": "closed", "toNode": "opening", "label": "open"},
+              {"id": "obstructed", "fromNode": "closing", "toNode": "opening", "label": "obstructed"},
+              {"id": "test", "fromNode": "readme", "toNode": "closed", "label": "test"}],
+             "layout": {"algorithm": "stateMachine", "direction": "tb"}}
+            """#
+        let arguments: [String: Any] =
+            blueprint
+            ? [
+                "title": "Door (fake blueprint)", "format": "blueprint", "source": blueprintSource,
+                "elements": [
                     ["id": "closed", "citation": "Sources/Door.swift:2", "change": "unchanged"],
-                    ["id": "edge2", "citation": "Sources/Door.swift:15-16", "change": "added"],
-                    ["id": "readme", "citation": "COMMENT-TEST.md:3", "change": "added"],
+                    ["id": "obstructed", "citation": "Sources/Door.swift:15-16", "change": "added"],
                 ],
-        ]
+            ]
+            : [
+                "title": unsafe ? "Unsafe" : "Door (fake)", "format": "mermaid", "source": source,
+                "elements": unsafe
+                    ? [[String: Any]]()
+                    : [
+                        ["id": "closed", "citation": "Sources/Door.swift:2", "change": "unchanged"],
+                        ["id": "edge2", "citation": "Sources/Door.swift:15-16", "change": "added"],
+                        ["id": "readme", "citation": "COMMENT-TEST.md:3", "change": "added"],
+                    ],
+            ]
         emit([
             "type": "assistant", "session_id": sessionID,
             "message": [

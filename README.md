@@ -87,7 +87,9 @@ side. ⌘O opens any PR by URL. Each review has tabs:
   conversation is marked as about the older commit until your next message moves the agent on. Conversations survive
   quitting. Ask for a diagram, such as the state machine a PR changes, and it appears on the canvas beside the
   conversation, labeled as the agent's at its commit. Each element lists the lines it comes from; maser checks them
-  against the checkout and the diff, outlines anything that doesn't match, and tells the agent. On this tab `]`/`[`
+  against the checkout and the diff, outlines anything that doesn't match, and tells the agent. Diagrams are Mermaid,
+  or, if you ask for a Blueprint diagram, drawn natively: pan and zoom with the trackpad, click an element to select
+  it in the list, and double-click or ⌘-click it to open its lines. On this tab `]`/`[`
   move between diagrams, `j`/`k` between elements, Return opens the selected element's lines (in the Files tab when
   they're in the diff), and `i` hides the canvas. The agent can add line comments to your pending review: they end
   with a line saying an agent drafted them (and which model), carry an **Agent** badge in the comments pane, and Finish

@@ -1,8 +1,8 @@
 // A diagram the review agent drew, and the checks Maser makes before and after showing it.
 //
-// The agent sends a diagram through the `show_diagram` tool: Mermaid source, a title, and for each element its source
-// lines and whether the PR changed it. `Diagram.sourceProblem` refuses source that could reach outside the picture
-// (click handlers, links, remote styles) before it's rendered (RC-28). `DiagramGrounding` then checks what can be
+// The agent sends a diagram through the `show_diagram` tool: Mermaid or Blueprint source, a title, and for each element
+// its source lines and whether the PR changed it. `Diagram.sourceProblem` refuses source that could reach outside the
+// picture (click handlers, links, remote styles), or that the native canvas can't draw safely, before it's drawn (RC-28). `DiagramGrounding` then checks what can be
 // checked mechanically (RC-29): every citation against the checkout, and every change mark against the diff.
 
 import Foundation
@@ -15,6 +15,8 @@ public struct Diagram: Codable, Hashable, Sendable {
         case mermaid
         /// Graphviz DOT; planned, not rendered yet.
         case dot
+        /// A Blueprint `BatchMutation` in JSON, drawn natively on the canvas with Metal (`BlueprintDiagram`).
+        case blueprint
     }
 
     /// Whether the PR changed an element.
@@ -24,7 +26,10 @@ public struct Diagram: Codable, Hashable, Sendable {
 
     /// One element of the diagram, as the agent describes it.
     public struct Element: Codable, Hashable, Sendable {
-        /// The element's ID in the rendered diagram: a state or node's name in the source, or `edgeN` for the Nth edge.
+        /// The element's ID in the rendered diagram.
+        ///
+        /// In Mermaid, a state or node's name in the source, or `edgeN` for the Nth edge; in Blueprint, a node's or
+        /// edge's `id`.
         public let id: String
         /// Where it comes from, as `path:start-end` or `path:line` at the head commit; for a removed element, the old
         /// lines.
@@ -79,17 +84,20 @@ public struct Diagram: Codable, Hashable, Sendable {
 
     /// Why the source mustn't be rendered, if it mustn't.
     ///
-    /// Refuses what could make the picture act or reach out: Mermaid's `click` directive (callbacks and links),
-    /// `href`, `url(`, `javascript:`, HTML tags, and `%%{init}` directives, which can change the renderer's settings.
-    /// Also refuses DOT, which isn't rendered yet, empty source, and source over `maxSourceLength`.
+    /// Refuses DOT, which isn't rendered yet, empty source, and source over `maxSourceLength`. In Mermaid, refuses
+    /// what could make the picture act or reach out: the `click` directive (callbacks and links), `href`, `url(`,
+    /// `javascript:`, HTML tags, and `%%{init}` directives, which can change the renderer's settings. Blueprint source
+    /// is drawn natively with no links or script, so it's checked for what the canvas can't draw safely instead:
+    /// see `BlueprintDiagram`.
     ///
     /// - Returns: A sentence for the agent and the user, or nil if the source may be rendered.
     public var sourceProblem: String? {
-        guard format == .mermaid else { return "Only Mermaid diagrams can be shown so far; DOT is planned." }
+        guard format != .dot else { return "DOT diagrams can't be shown yet; use Mermaid or Blueprint." }
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The diagram is empty." }
         guard source.count <= Self.maxSourceLength else {
             return "The diagram is too long (\(source.count) characters; the most is \(Self.maxSourceLength))."
         }
+        if format == .blueprint { return BlueprintDiagram.problem(in: source) }
         let lowered = source.lowercased()
         let lines = lowered.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         if lines.contains(where: { $0.hasPrefix("click ") || $0 == "click" }) {

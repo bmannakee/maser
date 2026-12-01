@@ -251,6 +251,15 @@ The canvas was built the same day, with RC-28 to RC-30:
   navigation refused (UI:canvas-rejects-script, T:DiagramTests.sourceProblems).
 - **HAZ-18:** controls built; for the estimate, see below.
 
+Blueprint diagrams were added on 2026-12-01, with no change to the estimates:
+
+- **HAZ-24:** Blueprint source is JSON that maser decodes into nodes and edges and draws with Metal, so it has no
+  script, link or web view to misuse. Source the canvas can't draw safely (too big, out-of-range positions, edges to
+  missing nodes, parent loops) is refused first (T:BlueprintDiagramTests.sourceProblems).
+- **HAZ-18:** the grounding check applies unchanged, with exact IDs, and a node's own `codeRef` is checked as a
+  citation rather than shown unchecked (T:BlueprintDiagramTests.codeRefsAreCitations). The evaluation
+  (REQ-AGT-012) was run with Mermaid only; Blueprint diagrams aren't in it yet.
+
 The agent's comments were built the same day, with RC-26:
 
 - **HAZ-19:** Low. An agent comment goes in through the user's own posting path (head, account, a line in the diff),
