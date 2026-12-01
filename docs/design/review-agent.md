@@ -79,7 +79,7 @@ Made with the user on 2026-11-12, in the review of #33.
     already loaded.
   - `add_review_comment`: path, line or range, side, body. It runs the user's own posting path: `ReviewModel`'s head
     and account checks, and the comment target rules. maser appends the attribution line; the agent can't leave it out.
-  - `show_diagram`: format (`mermaid` or `dot`), source, title, and per-element citations and change marks.
+  - `show_diagram`: format (`mermaid`, `blueprint` or `dot`), source, title, and per-element citations and change marks.
 - **The checkout** (`AgentCheckout`, MaserCore). maser keeps a bare cache per repository in Application Support. It
   fetches the commit from the user's local clone, which only reads it (git runs `upload-pack` there), and otherwise
   from GitHub with `gh auth git-credential` as the credential helper for that one command. Fetching rather than
@@ -97,6 +97,12 @@ Made with the user on 2026-11-12, in the review of #33.
   script in an isolated content world, not the page's (to confirm when built). Elements are identified by Pele's IDs:
   a state by its name in the source, a transition as `edgeN` in source order. Those IDs aren't prefixed, so each
   diagram gets a page of its own.
+- **Blueprint diagrams** (added 2026-12-01) skip the web view. The source is a Blueprint `BatchMutation` in JSON;
+  `BlueprintDiagram` (MaserCore) checks it, keeps only its nodes, edges and layout, and lays it out with Blueprint's
+  `GraphEngine`. The canvas draws the document with `BlueprintCanvasView` in `.review` mode, which pans and zooms but
+  doesn't edit, and passes keys on to maser. Node and edge IDs are the agent's own, so the grounding check needs no
+  scraping. Change marks and flags are Blueprint `ElementAnnotation`s: an outline and badge per change, a warning halo
+  and a `flagged` badge per flag.
 
 ## The grounding check (RC-29)
 

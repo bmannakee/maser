@@ -1,6 +1,15 @@
 {
-  "originHash" : "2ab58b33bcb0ee7ae80ff0046bba9161a4f0ee2fe5352bb229038a064d277d4f",
+  "originHash" : "2d6531d24687a8864279aa0a1afa2e408ddd5dd7eca22fde89f879586c6911d5",
   "pins" : [
+    {
+      "identity" : "flexible-native-canvas",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/bmannakee/flexible-native-canvas",
+      "state" : {
+        "revision" : "afa6c9e2c41a708a27aef525907e7216693f048f",
+        "version" : "1.3.1"
+      }
+    },
     {
       "identity" : "tomldecoder",
       "kind" : "remoteSourceControl",

@@ -62,8 +62,16 @@ public enum AgentTools {
                     "type": "object",
                     "properties": [
                         "title": ["type": "string"],
-                        "format": ["type": "string", "enum": ["mermaid", "dot"]],
-                        "source": ["type": "string", "description": "The diagram's Mermaid or DOT source."],
+                        "format": [
+                            "type": "string", "enum": ["mermaid", "blueprint", "dot"],
+                            "description":
+                                "mermaid, or blueprint for maser's native canvas, which lays out nodes and edges with exact ids. DOT isn't drawn yet.",
+                        ],
+                        "source": [
+                            "type": "string",
+                            "description":
+                                #"The diagram's source. For blueprint, a JSON string: {"upsertNodes": [{"id", "title", "subtitle"?, "body"?, "kind"?: "state"|"initialState"|"finalState"|"decision"|"module"|"service"|"file"|"symbol"|"database"|"api"|"note", "parentId"?}], "upsertEdges": [{"id", "fromNode", "toNode", "label"?, "lineStyle"?: "solid"|"dashed"|"dotted"}], "layout"?: {"algorithm": "hierarchical"|"ladder"|"stateMachine"|"grid"|"force", "direction": "tb"|"lr"}}. Every node and edge id must differ; the most is 200 nodes and 400 edges. Without a layout, nodes are laid out top to bottom."#,
+                        ],
                         "elements": [
                             "type": "array",
                             "items": [
@@ -72,7 +80,7 @@ public enum AgentTools {
                                     "id": [
                                         "type": "string",
                                         "description":
-                                            "A state's or node's name in the source; or edgeN for an arrow, numbered from edge0 in the order arrows appear in the source, counting a [*] start arrow.",
+                                            "Mermaid: a state's or node's name in the source; or edgeN for an arrow, numbered from edge0 in the order arrows appear in the source, counting a [*] start arrow. Blueprint: the node's or edge's id.",
                                     ],
                                     "citation": [
                                         "type": "string",

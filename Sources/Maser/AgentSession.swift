@@ -455,8 +455,9 @@ final class AgentSession {
 
     /// Draws a diagram from the agent on the canvas, after checking it.
     ///
-    /// The source is refused if it could act or reach out, rendered with Pele, and checked against the checkout and the
-    /// diff. Flagged elements are outlined, and the agent's reply lists them, so it can draw again.
+    /// The source is refused if it could act or reach out, or can't be drawn safely. Mermaid is rendered with Pele;
+    /// Blueprint is laid out for the native canvas. Either is checked against the checkout and the diff. Flagged
+    /// elements are marked, and the agent's reply lists them, so it can draw again.
     ///
     /// - Parameters:
     ///   - arguments: The `show_diagram` arguments.
@@ -473,6 +474,20 @@ final class AgentSession {
         } catch {
             return AgentTools.Reply(text: "Those arguments aren't a diagram: \(error.localizedDescription)", isError: true)
         }
+        if diagram.format == .blueprint {
+            do {
+                let drawing = try BlueprintDiagram.draw(diagram)
+                let findings = DiagramGrounding.check(
+                    drawing.diagram, checkout: URL(filePath: checkout), files: review.diffFiles, renderedIDs: drawing.ids)
+                return show(
+                    AgentDiagram(
+                        diagram: drawing.diagram, commit: head, svg: "", blueprintDocument: drawing.document,
+                        findings: findings),
+                    renderedIDs: drawing.ids)
+            } catch {
+                return AgentTools.Reply(text: "The diagram wasn't shown: \(error.localizedDescription)", isError: true)
+            }
+        }
         do {
             let renderer = try renderer ?? DiagramRenderer(script: Self.peleScript())
             self.renderer = renderer
@@ -486,15 +501,25 @@ final class AgentSession {
             let drawn = AgentDiagram(
                 diagram: diagram, commit: head,
                 svg: DiagramRenderer.annotate(rendering.svg, changes: changes, flagged: flagged), findings: findings)
-            transcript.diagrams.append(drawn)
-            selectedDiagramID = drawn.id
-            selectedElement = nil
-            showsCanvas = true
-            save()
-            return AgentTools.Reply(text: drawn.replyText(renderedIDs: rendering.ids))
+            return show(drawn, renderedIDs: rendering.ids)
         } catch {
             return AgentTools.Reply(text: "The diagram wasn't shown: \(error.localizedDescription)", isError: true)
         }
+    }
+
+    /// Puts a checked diagram on the canvas and keeps it in the conversation.
+    ///
+    /// - Parameters:
+    ///   - drawn: The diagram, rendered and checked.
+    ///   - renderedIDs: The element IDs the drawing has.
+    /// - Returns: The agent's answer: that it's shown, and what was flagged.
+    private func show(_ drawn: AgentDiagram, renderedIDs: Set<String>) -> AgentTools.Reply {
+        transcript.diagrams.append(drawn)
+        selectedDiagramID = drawn.id
+        selectedElement = nil
+        showsCanvas = true
+        save()
+        return AgentTools.Reply(text: drawn.replyText(renderedIDs: renderedIDs))
     }
 
     /// The text of the bundled Pele.

@@ -5,6 +5,7 @@
 // conversation is about, and the model and effort chosen for this PR. `AgentTranscriptStore` writes one JSON file per
 // PR, like `UnsentTextStore`.
 
+import BlueprintCore
 import Foundation
 
 /// One PR's conversation with the review agent.
@@ -121,8 +122,12 @@ public struct AgentDiagram: Codable, Hashable, Identifiable, Sendable {
     public let diagram: Diagram
     /// The commit the diagram describes: the conversation's commit when it was drawn.
     public let commit: String
-    /// The rendered SVG, with Maser's marks.
+    /// The rendered SVG, with Maser's marks; empty for a Blueprint diagram, which is drawn from `blueprintDocument`.
     public let svg: String
+    /// The laid-out document of a Blueprint diagram, which the canvas draws natively; nil for Mermaid.
+    ///
+    /// Optional so conversations saved before Blueprint diagrams still load.
+    public let blueprintDocument: CanvasDocument?
     /// What the grounding check found, one per element the agent described.
     public let findings: [ElementFinding]
     /// When it was drawn.
@@ -130,13 +135,14 @@ public struct AgentDiagram: Codable, Hashable, Identifiable, Sendable {
 
     /// Records a drawn diagram.
     public init(
-        id: String = UUID().uuidString, diagram: Diagram, commit: String, svg: String, findings: [ElementFinding],
-        drawnAt: Date = .now
+        id: String = UUID().uuidString, diagram: Diagram, commit: String, svg: String,
+        blueprintDocument: CanvasDocument? = nil, findings: [ElementFinding], drawnAt: Date = .now
     ) {
         self.id = id
         self.diagram = diagram
         self.commit = commit
         self.svg = svg
+        self.blueprintDocument = blueprintDocument
         self.findings = findings
         self.drawnAt = drawnAt
     }

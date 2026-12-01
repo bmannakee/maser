@@ -28,7 +28,8 @@
             headMovedBlocksPosting,
             namesPRAndAccount,
             draftSurvivesRelaunch, closedPRLeavesPane, agentConversation, agentOffUntilAllowed, agentFollowsHead,
-            canvasShowsDiagram, canvasRejectsScript, canvasFollowsCitation, agentCommentsMarked, ghTimesOut, largePRNeedsClone,
+            canvasShowsDiagram, canvasShowsBlueprint, canvasRejectsScript, canvasFollowsCitation, agentCommentsMarked, ghTimesOut,
+            largePRNeedsClone,
             fileFilter,
             reviewRequestedClear, queueEmpty, reviewRequestedFails, reviewRequestedOff, focusNextReview,
         ]
@@ -1289,6 +1290,36 @@
                 review.tab == .agent && review.overview != nil && review.pendingCommentCount == 0,
                 "drawing changed no review state", app.summary)
             app.snapshot("canvas")
+        }
+
+        /// A Blueprint diagram is drawn natively on the canvas, with exact IDs, and checked like a Mermaid one; keys still
+        /// reach the canvas's element list with the Metal canvas showing.
+        static let canvasShowsBlueprint = UIScenario(
+            "canvas-shows-blueprint",
+            "REQ-CNV-002, REQ-CNV-003, REQ-CNV-004: A Blueprint diagram is drawn natively, checked, and keys still move through it"
+        ) { app in
+            let review = try await openAgent(app)
+            let agent = review.agent
+            try await ask(app, review, "draw blueprint")
+            guard let drawn = agent.transcript.diagrams.last, let document = drawn.blueprintDocument else {
+                throw UIScenarioFailure(description: "no Blueprint diagram: \(agent.transcript.entries)")
+            }
+            try await app.waitUntil("the native canvas shows it") {
+                ShownText.values["canvas-title"] == "Door (fake blueprint)"
+                    && ShownText.values["canvas-blueprint"] == "4 nodes, 3 edges"
+            }
+            try app.expect(drawn.svg.isEmpty && document.nodes.count == 4, "no SVG; the document is kept", app.summary)
+            // readme cites lines the PR adds through its codeRef only, with no change mark: it's added to the elements,
+            // checked, and flagged as unmarked. obstructed is marked added on lines the PR doesn't change.
+            try app.expect(
+                drawn.diagram.elements.map(\.id) == ["closed", "obstructed", "readme"]
+                    && drawn.flagged.map(\.id) == ["obstructed", "readme"]
+                    && ShownText.values["canvas-flags"] == "3 elements; 2 flagged",
+                "the edge with a wrong mark and the unmarked codeRef node are flagged", "\(drawn.findings)")
+            try await app.press("j")
+            try await app.press("j")
+            try app.expect(agent.selectedElement == 1, "j moves through the elements with the canvas showing", app.summary)
+            app.snapshot("canvas-blueprint")
         }
 
         /// A diagram that could act or reach out is refused before it renders, and the agent is told why.
