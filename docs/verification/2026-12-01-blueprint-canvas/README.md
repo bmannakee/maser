@@ -20,12 +20,13 @@ REQ-CNV-004, HAZ-24, HAZ-18, RC-28, RC-29).
 | V4 | A universal release build with Blueprint | `swift build -c release --arch arm64 --arch x86_64` succeeded. | REQ-CNV-002 |
 | V5 | All UI scenarios | 32 of 32 passed, including `canvas-shows-blueprint`, and the earlier `queue-two-hosts` and `file-filter`. | REQ-CNV-002, REQ-CNV-003, REQ-CNV-004 |
 | V6 | The native canvas on screen | The diagram is drawn, the flagged node has its halo and badge, and `j` selects and centers the element; the flagged edge's mark is barely visible (anomaly A1). | REQ-CNV-002, REQ-CNV-004 |
+| V7 | The branch build, by the user | The user ran `swift run Maser` from the branch and reported "it all looks good" (review on PR #82: "LGTM"). | REQ-CNV-001, REQ-CNV-003 |
 
 ## Not checked
 
-- **The canvas by hand:** light mode, panning and zooming, clicking an element to select it in the list,
-  double-clicking or ⌘-clicking to open its lines, and whether keys still reach maser after the canvas has been
-  clicked and holds focus. The scenarios press keys but don't click.
+- **Which interactions the user tried in V7** wasn't recorded: light mode, panning and zooming, clicking to select,
+  double-clicking or ⌘-clicking to open lines, and keys after clicking the canvas were all asked for, and the user
+  reported only that it all looked good. The scenarios press keys but don't click.
 - **A real agent drawing one.** The tool description is new and untried with a model, and the evaluation
   (REQ-AGT-012) has no Blueprint cases, so HAZ-18's estimate rests on Mermaid only.
 - **macOS 26 and its SDK**, the signed and notarized app (Metal shaders are compiled at run time from source), and
@@ -82,3 +83,9 @@ showing. The scenario's own snapshot uses `cacheDisplay`, which doesn't capture 
 The scenario was run again while `screencapture` took the screen once a second. [canvas.png](canvas.png) is the frame
 after the first `j`, cropped to the canvas: dark theme, `stateMachine` layout, `readme` with its red halo, `flagged`
 badge and `COMMENT-TEST.md:3` reference, and `closed` selected and centered, in step with the list. See A1 for the edge.
+
+### V7: by the user
+
+The user ran the branch build (`swift run Maser`, which exited normally) with their own config and PRs, after being
+asked to try clicking, double-clicking and ⌘-clicking elements, panning and zooming, keys after clicking the canvas,
+and light mode. They reported that it all looks good and approved the PR. Their exact checks weren't listed.
