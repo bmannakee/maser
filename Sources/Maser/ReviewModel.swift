@@ -143,6 +143,8 @@ final class ReviewModel {
 
     // Files
     private(set) var filesState: LoadState = .loading
+    /// What the Files tab is waiting for, when a first load takes longer than usual, such as a fetch from GitHub.
+    private(set) var filesLoadingNote: String?
     /// The changed files as a directory tree, for the file list.
     private(set) var tree: [FileNode] = []
     /// The paths the tree shows, which the file filter has narrowed, in tree order, for next/previous navigation.
@@ -408,7 +410,7 @@ final class ReviewModel {
         if filesByPath.isEmpty { filesState = .loading }
         do {
             let cli = GitHubCLI()
-            async let diff = cli.diffAtHead(for: pr, diffFromClone: diffFromClone())
+            async let diff = cli.diffAtHead(for: pr, diffFromClone: diffFromGit())
             async let threads = cli.reviewThreads(for: pr)
             let ((files, reviewContext), allThreads) = try await (diff, threads)
 
@@ -431,29 +433,85 @@ final class ReviewModel {
             if selectedPath.map({ filesByPath[$0] == nil }) ?? true {
                 showFile(filePaths.first)
             }
+            filesLoadingNote = nil
             filesState = .loaded
         } catch {
+            filesLoadingNote = nil
             filesState = .failed(error.localizedDescription)
         }
     }
 
-    /// Makes the function that reads this PR's diff from the user's clone, for a PR GitHub won't serve the diff of.
+    /// Where diffs fetched from GitHub without a clone are cached: partial clones, apart from the agent's full ones.
+    static let diffCacheRoot = URL.applicationSupportDirectory.appending(
+        path: Bundle.main.bundleIdentifier ?? "dev.maser.Maser"
+    )
+    .appending(path: "Diffs")
+
+    /// Makes the function that computes this PR's diff with git, for a PR GitHub won't serve the diff of.
     ///
-    /// It finds the clone when called, so nothing is searched for unless GitHub refuses the diff.
+    /// It reads the user's clone when one is found, and otherwise fetches from GitHub without file contents, saying so
+    /// on the Files tab while it waits. Nothing is searched for or fetched unless GitHub refuses the diff.
     ///
-    /// - Returns: A function from the base and head commits to the diff, which returns nil when no clone is found.
-    private func diffFromClone() -> @Sendable (String, String) async throws -> String? {
+    /// - Returns: A function from the base and head commits to the diff.
+    private func diffFromGit() -> @Sendable (String, String) async throws -> String? {
         let pr = pr
         let folders = ConfigStore.shared.settings.agent.repositories
         let root = AgentSession.checkoutRoot
+        let diffRoot = Self.diffCacheRoot
+        var remoteOverride: String?
+        #if DEBUG
+            // The UI scenarios' PRs can't be fetched without real GitHub; they point this at a folder that isn't there.
+            remoteOverride = ProcessInfo.processInfo.environment["MASER_DIFF_REMOTE"]
+        #endif
+        let remote = remoteOverride
+        let showNote: @MainActor @Sendable (String) -> Void = { [weak self] in self?.filesLoadingNote = $0 }
         return { base, head in
             let repository = AgentCheckout.Repository(pr)
-            let checkout = AgentCheckout(root: root)
-            guard let clone = await checkout.findLocalClone(of: repository, in: folders) else { return nil }
             let gh = try await GitHubCLI.executablePath()
-            return try await checkout.diff(
-                repository, base: base, head: head, pullNumber: pr.number, localClone: clone, remote: repository.httpsURL,
-                credentialHelper: "!\"\(gh)\" auth git-credential")
+            let credentialHelper = "!\"\(gh)\" auth git-credential"
+            if let clone = await AgentCheckout(root: root).findLocalClone(of: repository, in: folders) {
+                return try await AgentCheckout(root: root).diff(
+                    repository, base: base, head: head, pullNumber: pr.number, localClone: clone,
+                    remote: repository.httpsURL, credentialHelper: credentialHelper)
+            }
+            await showNote(Self.fetchingNote(pr.repository.nameWithOwner))
+            do {
+                return try await AgentCheckout(root: diffRoot).diffFromRemote(
+                    repository, base: base, head: head, pullNumber: pr.number, remote: remote ?? repository.httpsURL,
+                    credentialHelper: credentialHelper)
+            } catch {
+                throw NoCloneFailure(repository: pr.repository.nameWithOwner, underlying: error.localizedDescription)
+            }
+        }
+    }
+
+    /// What the Files tab says while it fetches a large PR's commits from GitHub.
+    ///
+    /// - Parameter repository: The repository, as `owner/name`.
+    /// - Returns: The note.
+    nonisolated static func fetchingNote(_ repository: String) -> String {
+        """
+        GitHub won't serve the diff of a PR this large (over 20,000 lines), so maser is fetching its commits from GitHub \
+        to compute it. The first time for a repository can take a minute. Adding the folder holding your clone of \
+        \(repository) to `repositories` under `[agent]` in config.toml makes it faster.
+        """
+    }
+
+    /// A failure to compute a large PR's diff from GitHub with no clone, saying what would avoid the fetch.
+    private struct NoCloneFailure: LocalizedError {
+        /// The repository, as `owner/name`.
+        let repository: String
+        /// What went wrong.
+        let underlying: String
+
+        var errorDescription: String? {
+            // git's own messages don't end in a period.
+            let reason = underlying.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sentence = reason.hasSuffix(".") ? reason : reason + "."
+            return """
+                maser found no clone of \(repository), and fetching from GitHub failed: \(sentence) You can add the \
+                folder holding your clone to `repositories` under `[agent]` in config.toml, then refresh.
+                """
         }
     }
 

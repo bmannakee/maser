@@ -4,7 +4,8 @@
 // user's own clone, if one is found, which only reads that clone, and otherwise from GitHub, with `gh` as git's
 // credential helper so Maser never sees a token. It then checks the commit out as a detached worktree with symlinks off
 // and hooks off, and makes every file read-only. It also computes a diff from the same cache for PRs GitHub won't serve
-// one of (REQ-DIF-012). Nothing here writes to the user's clone (RC-23).
+// one of (REQ-DIF-012), or, with no clone, from a separate partial clone that fetches only the changed files' contents.
+// Nothing here writes to the user's clone (RC-23).
 
 import Foundation
 
@@ -216,11 +217,74 @@ public struct AgentCheckout: Sendable {
                 commit, in: repository, pullNumber: pullNumber, localClone: localClone, remote: remote,
                 credentialHelper: credentialHelper)
         }
+        return try await diffText(in: cachePath, base: base, head: head, configuration: [])
+    }
+
+    /// Reads a PR's diff by fetching from GitHub without file contents, for a PR GitHub won't serve the diff of and the
+    /// user has no clone of.
+    ///
+    /// Keeps a partial clone (`--filter=blob:none`) per repository: the first fetch brings only commits and folder
+    /// listings, and `git diff base...head` then fetches the contents of just the files that changed. Use an
+    /// `AgentCheckout` with a root of its own for this, not the agent's: the agent's checkouts need every file.
+    ///
+    /// - Parameters:
+    ///   - repository: The PR's repository.
+    ///   - base: The full ID of the tip of the branch the PR merges into, as GitHub reports it.
+    ///   - head: The full ID of the PR's head commit, as GitHub reports it.
+    ///   - pullNumber: The PR's number, to fetch its head ref when the commit isn't otherwise reachable.
+    ///   - remote: Where to fetch from; GitHub's HTTPS URL normally.
+    ///   - credentialHelper: A git credential helper for the remote, used for the later fetches of file contents too.
+    /// - Returns: The unified diff, in the same form as `diff(_:base:head:pullNumber:localClone:remote:credentialHelper:)`.
+    /// - Throws: `Failure.commitNotFound` if a commit isn't on the remote, or `Failure.git` if a git command fails.
+    @concurrent
+    public func diffFromRemote(
+        _ repository: Repository, base: String, head: String, pullNumber: Int, remote: String, credentialHelper: String?
+    ) async throws -> String {
+        let cache = cacheURL(for: repository)
+        let cachePath = cache.path(percentEncoded: false)
+        if !FileManager.default.fileExists(atPath: cachePath) {
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            _ = try await git(["init", "--quiet", "--bare", cachePath])
+        }
+        // Set every time, so a cache whose setup was interrupted is finished, and git fetches missing contents from here.
+        for (key, value) in [
+            ("remote.\(Self.remoteName).url", remote), ("remote.\(Self.remoteName).promisor", "true"),
+            ("remote.\(Self.remoteName).partialclonefilter", "blob:none"), ("extensions.partialClone", Self.remoteName),
+        ] {
+            _ = try await git(["-C", cachePath, "config", key, value])
+        }
+        // Replace any credential helper the user configured with gh's. Git passes `-c` settings on to the fetches it
+        // starts itself for missing contents.
+        let credentials = credentialHelper.map { ["-c", "credential.helper=", "-c", "credential.helper=\($0)"] } ?? []
+        let fetch = credentials + ["-C", cachePath, "fetch", "--quiet", "--no-tags", "--filter=blob:none", Self.remoteName]
+        for commit in [base, head] where !(await hasCommit(commit, in: cachePath)) {
+            if (try? await git(fetch + [commit])) == nil {
+                _ = try? await git(fetch + ["+refs/pull/\(pullNumber)/head:refs/maser/pull/\(pullNumber)"])
+            }
+            guard await hasCommit(commit, in: cachePath) else { throw Failure.commitNotFound(commit) }
+        }
+        return try await diffText(in: cachePath, base: base, head: head, configuration: credentials)
+    }
+
+    /// The name of the remote a partial clone fetches missing contents from.
+    static let remoteName = "github"
+
+    /// Runs `git diff base...head` in a cache that has both commits.
+    ///
+    /// - Parameters:
+    ///   - cachePath: The cache's path.
+    ///   - base: The base commit.
+    ///   - head: The head commit.
+    ///   - configuration: `-c` settings to add, such as a credential helper for fetching missing contents.
+    /// - Returns: The unified diff, with `a/` and `b/` prefixes and no color.
+    /// - Throws: `Failure.git` if git fails.
+    private func diffText(in cachePath: String, base: String, head: String, configuration: [String]) async throws -> String {
         // Everything the user's git config could change about the output is set here, and drivers that run programs are off.
-        let result = try await run([
-            "-C", cachePath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--src-prefix=a/", "--dst-prefix=b/",
-            "\(base)...\(head)",
-        ])
+        let result = try await run(
+            configuration + [
+                "-C", cachePath, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--src-prefix=a/",
+                "--dst-prefix=b/", "\(base)...\(head)",
+            ])
         guard result.status == 0 else {
             throw Failure.git(command: "diff", message: String(decoding: result.stderr, as: UTF8.self))
         }
@@ -316,16 +380,20 @@ public struct AgentCheckout: Sendable {
     ///   - repository: The repository's path.
     /// - Returns: True if the commit object is there.
     private func hasCommit(_ commit: String, in repository: String) async -> Bool {
-        (try? await git(["-C", repository, "cat-file", "-e", "\(commit)^{commit}"])) != nil
+        // In a partial clone a missing object would otherwise be fetched, without credentials, just to check for it.
+        (try? await git(["-C", repository, "cat-file", "-e", "\(commit)^{commit}"], environment: ["GIT_NO_LAZY_FETCH": "1"]))
+            != nil
     }
 
     /// Runs git and returns its trimmed standard output.
     ///
-    /// - Parameter arguments: The arguments.
+    /// - Parameters:
+    ///   - arguments: The arguments.
+    ///   - environment: Variables to set besides the prompt setting.
     /// - Returns: Standard output, without surrounding whitespace.
     /// - Throws: `Failure.git` with git's message if it exits with a non-zero status.
-    private func git(_ arguments: [String]) async throws -> String {
-        let result = try await run(arguments)
+    private func git(_ arguments: [String], environment: [String: String] = [:]) async throws -> String {
+        let result = try await run(arguments, environment: environment)
         guard result.status == 0 else {
             let command = arguments.first { !$0.hasPrefix("-") && !$0.contains("=") && !$0.hasPrefix("/") } ?? "git"
             throw Failure.git(
@@ -337,11 +405,14 @@ public struct AgentCheckout: Sendable {
 
     /// Runs git with prompts off, so a missing credential fails rather than waiting for input.
     ///
-    /// - Parameter arguments: The arguments.
+    /// - Parameters:
+    ///   - arguments: The arguments.
+    ///   - environment: Variables to set besides the prompt setting.
     /// - Returns: The finished process's status and output.
     /// - Throws: The error from launching git.
-    private func run(_ arguments: [String]) async throws -> Subprocess.Result {
-        try await Subprocess.run(git, arguments, environment: ["GIT_TERMINAL_PROMPT": "0"])
+    private func run(_ arguments: [String], environment: [String: String] = [:]) async throws -> Subprocess.Result {
+        try await Subprocess.run(
+            git, arguments, environment: environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { _, prompt in prompt })
     }
 
     /// Removes write permission from every file and folder in a checkout.

@@ -57,8 +57,8 @@ extension GitHubCLI {
     /// - Parameters:
     ///   - pr: The pull request to load.
     ///   - attempts: How many times to try before giving up.
-    ///   - diffFromClone: Computes the unified diff from the user's clone for a base and head commit, or returns nil if
-    ///     there is no clone. Not called unless GitHub refuses the diff.
+    ///   - diffFromClone: Computes the unified diff with git for a base and head commit, from the user's clone or a
+    ///     fetch, or returns nil if it can't. Not called unless GitHub refuses the diff.
     /// - Returns: The diff, and the context whose `headCommitID` is the commit the diff shows.
     /// - Throws: `GitHubCLIError.diffTooLarge` if GitHub refuses and there is no clone to read it from,
     ///   `GitHubCLIError.rejected` if the head keeps moving or the clone fails, or the errors from `fileDiffs(for:)` and
@@ -83,7 +83,7 @@ extension GitHubCLI {
                     text = try await diffFromClone(base, before.headCommitID)
                 } catch {
                     throw GitHubCLIError.rejected(
-                        "GitHub won't serve the diff of a PR this large, and reading it from your clone failed: "
+                        "GitHub won't serve the diff of a PR this large (over 20,000 lines), and computing it with git failed: "
                             + error.localizedDescription)
                 }
                 guard let text else { throw tooLarge }

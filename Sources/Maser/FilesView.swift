@@ -224,7 +224,18 @@ private struct DiffPane: View {
     var body: some View {
         switch model.filesState {
         case .loading:
-            ProgressView()
+            VStack(spacing: 12) {
+                ProgressView()
+                if let note = model.filesLoadingNote {
+                    Text(note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                        .shownText("files-loading-note", note)
+                }
+            }
+            .padding()
         case let .failed(message):
             ContentUnavailableView {
                 Label("Couldn't load pull request", systemImage: "exclamationmark.triangle")
