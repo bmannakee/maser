@@ -10,7 +10,7 @@ import Testing
 
 @testable import MaserCore
 
-/// Tests for `AgentCheckout.diff`.
+/// Tests for `AgentCheckout.diff` and `AgentCheckout.diffFromRemote`.
 ///
 /// Serialized because one test sets `GIT_CONFIG_GLOBAL` for the whole process.
 @Suite(.serialized) struct LocalDiffTests {
@@ -89,6 +89,78 @@ import Testing
         #expect(!text.contains("\u{1B}["))
     }
 
+    /// Lets the origin serve partial fetches and any commit by ID, as GitHub does.
+    ///
+    /// - Parameters:
+    ///   - fixture: The fixture whose origin to configure.
+    ///   - anyCommit: Whether a commit can be fetched by ID even if no branch reaches it.
+    /// - Returns: The origin as a `file://` URL, so git fetches through upload-pack as it would from GitHub.
+    /// - Throws: A failure if a git command fails.
+    private static func remote(for fixture: AgentCheckoutTests.Fixture, anyCommit: Bool = true) async throws -> String {
+        let o = fixture.origin.path(percentEncoded: false)
+        try await AgentCheckoutTests.Fixture.git(["-C", o, "config", "uploadpack.allowFilter", "true"])
+        try await AgentCheckoutTests.Fixture.git([
+            "-C", o, "config", "uploadpack.allowAnySHA1InWant", anyCommit ? "true" : "false",
+        ])
+        return fixture.origin.absoluteString
+    }
+
+    /// With no clone, the commits come from the remote without file contents, and only the changed files are fetched.
+    @Test("REQ-DIF-012: Without a clone, computes a large diff fetching only the changed files' contents")
+    func diffsWithoutClone() async throws {
+        let fixture = try await AgentCheckoutTests.Fixture()
+        defer { fixture.remove() }
+        let head = try await Self.addLargePull(to: fixture)
+        let remote = try await Self.remote(for: fixture)
+        let text = try await fixture.checkout.diffFromRemote(
+            AgentCheckoutTests.repository, base: fixture.mainCommit, head: head, pullNumber: 8, remote: remote,
+            credentialHelper: nil)
+
+        let files = DiffParser.parse(text)
+        #expect(files.map(\.path) == ["Big.txt"])
+        #expect(files.first?.additions == 25_000)
+        // Door.swift didn't change, so its contents were never fetched.
+        let cache = fixture.checkout.cacheURL(for: AgentCheckoutTests.repository).path(percentEncoded: false)
+        let missing = try await AgentCheckoutTests.Fixture.git([
+            "-C", cache, "rev-list", "--objects", "--missing=print", head,
+        ])
+        let door = try await AgentCheckoutTests.Fixture.git([
+            "-C", fixture.origin.path(percentEncoded: false), "rev-parse", "\(head):Door.swift",
+        ])
+        #expect(missing.contains("?\(door)"))
+
+        // A second load reuses the cache.
+        let again = try await fixture.checkout.diffFromRemote(
+            AgentCheckoutTests.repository, base: fixture.mainCommit, head: head, pullNumber: 8, remote: "/nonexistent",
+            credentialHelper: nil)
+        #expect(again == text)
+    }
+
+    /// A PR from a fork is reachable only through its pull ref, as on GitHub.
+    @Test("REQ-DIF-012: Without a clone, fetches a head only the PR's ref reaches") func diffsPullRefWithoutClone() async throws {
+        let fixture = try await AgentCheckoutTests.Fixture()
+        defer { fixture.remove() }
+        let remote = try await Self.remote(for: fixture, anyCommit: false)
+        let text = try await fixture.checkout.diffFromRemote(
+            AgentCheckoutTests.repository, base: fixture.mainCommit, head: fixture.pullCommit, pullNumber: 7, remote: remote,
+            credentialHelper: nil)
+        let lines = try #require(DiffParser.parse(text).first?.hunks).flatMap(\.lines)
+        #expect(lines.filter { $0.kind != .context }.map(\.text) == ["struct Door {}", "struct Door { var open = false }"])
+    }
+
+    @Test("REQ-DIF-012: Without a clone, says so when a commit isn't on the remote") func missingCommitWithoutClone() async throws
+    {
+        let fixture = try await AgentCheckoutTests.Fixture()
+        defer { fixture.remove() }
+        let remote = try await Self.remote(for: fixture)
+        let missing = String(repeating: "2", count: 40)
+        await #expect(throws: AgentCheckout.Failure.commitNotFound(missing)) {
+            try await fixture.checkout.diffFromRemote(
+                AgentCheckoutTests.repository, base: fixture.mainCommit, head: missing, pullNumber: 7, remote: remote,
+                credentialHelper: nil)
+        }
+    }
+
     @Test("REQ-DIF-012: Says so when a commit is nowhere") func diffWithMissingCommit() async throws {
         let fixture = try await AgentCheckoutTests.Fixture()
         defer { fixture.remove() }
@@ -98,5 +170,33 @@ import Testing
                 AgentCheckoutTests.repository, base: fixture.mainCommit, head: missing, pullNumber: 7, localClone: fixture.clone,
                 remote: "/nonexistent", credentialHelper: nil)
         }
+    }
+}
+
+/// Read-only test of computing a PR's diff from GitHub with no clone, on the merged PR `bmannakee/maser#82`.
+///
+/// Run with `MASER_LIVE_TESTS=1 swift test`. It fetches the repository's commits, without file contents, into a temporary
+/// folder, through the real `gh` as git's credential helper.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["MASER_LIVE_TESTS"] != nil))
+struct LiveLocalDiffTests {
+    @Test("REQ-DIF-012: Without a clone, computes the same diff GitHub serves") func matchesGitHubWithoutClone() async throws {
+        let cli = GitHubCLI()
+        let pr = try await cli.pullRequest(url: URL(string: "https://github.com/bmannakee/maser/pull/82")!)
+        let base = try #require(try await cli.baseCommitID(for: pr))
+        let head = try await cli.reviewContext(for: pr).headCommitID
+        let served = try await cli.fileDiffs(for: pr)
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "maser-live-diff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = AgentCheckout.Repository(pr)
+        let gh = try await GitHubCLI.executablePath()
+        let text = try await AgentCheckout(root: root).diffFromRemote(
+            repository, base: base, head: head, pullNumber: pr.number, remote: repository.httpsURL,
+            credentialHelper: "!\"\(gh)\" auth git-credential")
+        let computed = DiffParser.parse(text)
+
+        #expect(computed.map(\.path) == served.map(\.path))
+        #expect(computed.map(\.additions) == served.map(\.additions))
+        #expect(computed.map(\.deletions) == served.map(\.deletions))
     }
 }

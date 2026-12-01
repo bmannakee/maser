@@ -584,7 +584,7 @@
         /// A PR whose diff GitHub refuses as too large, with no clone to read it from, says why and what fixes it.
         static let largePRNeedsClone = UIScenario(
             "large-pr-needs-clone",
-            "REQ-DIF-012: A diff GitHub won't serve says why and how to fix it, and loads once GitHub serves it"
+            "REQ-DIF-012: With no clone, a diff GitHub won't serve is fetched; a failed fetch says why and how to fix it"
         ) { app in
             let refusal =
                 "non-200 OK status code: 406 Not Acceptable body: \"Sorry, the diff exceeded the maximum number of lines (20000)\""
@@ -601,6 +601,8 @@
             try app.expect(shown.contains("`repositories` under `[agent]`"), "it says what fixes it", shown)
             try app.expect(shown.contains("bmannakee/maser"), "it names the repository", shown)
             try app.expect(!shown.contains("HTTP 406") && !shown.contains("gh exited"), "it isn't gh's raw error", shown)
+            // The scenarios point the fetch at a folder that isn't there, standing in for GitHub without the commits.
+            try app.expect(shown.contains("fetching from GitHub failed"), "it says the fetch was tried", shown)
 
             try app.overrideGH([])
             try await app.press("r")

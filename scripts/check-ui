@@ -103,6 +103,7 @@ launch() {
         --env FAKE_GH_DIR="$recordings" --env FAKE_GH_STATE="$dir/gh" --env FAKE_GH_RECORD="$record" \
         --env FAKE_GH_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}" \
         --env MASER_AGENT_CHECKOUT="$dir/checkout" --env FAKE_CLAUDE_LOG="$dir/claude.jsonl" \
+        --env MASER_DIFF_REMOTE="$dir/no-remote.git" \
         "$app" --args -ApplePersistenceIgnoreState YES &
     launcher=$!
     # macOS won't let the app bring itself forward while another app is frontmost, so ask for it here. Only if it's

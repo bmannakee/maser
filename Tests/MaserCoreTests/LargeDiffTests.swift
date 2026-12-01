@@ -132,7 +132,7 @@ extension GitHubTimeoutTests {
                 try await GitHubCLI().diffAtHead(for: pr) { _, _ in throw Broke() }
             }
             let message = try #require(error?.errorDescription)
-            #expect(message.contains("reading it from your clone failed"))
+            #expect(message.contains("computing it with git failed: the commit"))
             #expect(message.contains("the commit isn't in your clone"))
         }
     }
